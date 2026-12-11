@@ -12,6 +12,11 @@ An MCP server for [gib.bz INTSUM](https://gib.bz/intsum), a daily open-source cy
 | `list_judgments(status?, tracker?, kind?)` | Forecasts and assessments from the scorecard log, with their current status. |
 | `get_scorecard()` | Resolution counts, calibration bands and Brier score. |
 | `get_tracker(slug)` | Every item and judgment about one tracked topic, such as `nemesiis`. |
+| `affected_by(products, since?)` | Which recent items affect the vendors and products you run, with affected and fixed versions, CVEs, exploitation and the CISA KEV due date. |
+| `patch_queue(since?, products?, limit?)` | One row per affected product and CVE set: reported exploited first, then earliest KEV due date, then severity. |
+| `check_cve(cve)` | Every recent item and noted headline that names one CVE, with its first action. |
+
+`affected_by` and `patch_queue` match your product list inside the server on your machine. The list is never sent to gib.bz: the server downloads the published issues and compares them locally. Items carry structured `affects` data from the 2026-12-12 issue on, and each answer says how many of the issues it read have it, so an empty answer over older issues doesn't mean you're clear. `check_cve` also reads item text, so it covers older issues too.
 
 ## Install
 
@@ -33,7 +38,7 @@ Any client that takes a JSON config:
 |---|---|---|
 | `GIBBZ_INTSUM_URL` | `https://gib.bz/intsum` | API base |
 | `GIBBZ_INTSUM_TTL` | `300` | seconds each response is cached |
-| `GIBBZ_INTSUM_SCAN` | `30` | how many recent issues `search` and `get_tracker` read |
+| `GIBBZ_INTSUM_SCAN` | `30` | how many recent issues `search`, `get_tracker`, `affected_by`, `patch_queue` and `check_cve` read |
 
 Responses are cached for five minutes, and the server never fetches more than it needs to answer the call.
 

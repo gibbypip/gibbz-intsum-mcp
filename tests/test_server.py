@@ -120,6 +120,85 @@ class Queries(unittest.TestCase):
         self.assertEqual(sum(r["by_kind_and_status"].values()), len(log["judgments"]))
 
 
+    def test_affected_by(self):
+        r = api.affected_by(self.f, ["Contoso"])
+        self.assertEqual(len(r["affected"]), len(self.dates))  # one Contoso Gateway entry per issue
+        self.assertEqual({a["cves"][0] for a in r["affected"]}, {"CVE-2026-90001"})
+        self.assertEqual(r["issues_with_affects_data"], len(self.dates))
+        self.assertIsNone(r["note"])
+        self.assertTrue(r["also_noted_mentions"])  # "Contoso releases Gateway 9.5 ..." headlines
+        # controls: another vendor, and part of a word, match nothing
+        self.assertEqual(api.affected_by(self.f, ["Fabrikam"])["affected"], [])
+        self.assertEqual(api.affected_by(self.f, ["Conto"])["affected"], [])
+        # every word must be present: "Contoso Router" names a product the issues don't list
+        self.assertEqual(api.affected_by(self.f, ["Contoso Router"])["affected"], [])
+        self.assertEqual(len(api.affected_by(self.f, ["gateway contoso"])["affected"]), len(self.dates))
+        with self.assertRaises(ValueError):
+            api.affected_by(self.f, ["  ", "--"])
+
+    def test_affected_by_since_and_coverage(self):
+        r = api.affected_by(self.f, ["Contoso"], since=self.dates[-2])
+        self.assertEqual(sorted(a["date"] for a in r["affected"]), self.dates[-2:])
+        with self.assertRaises(ValueError):
+            api.affected_by(self.f, ["Contoso"], since="last week")
+        # an issue with no affects data shows up in coverage, so empty isn't read as all clear
+        docs = {d: load(os.path.join(self.dir, f"{d}.json")) for d in self.dates}
+        for it in docs[self.dates[0]]["items"]:
+            it.pop("affects", None)
+        f = lambda p: docs[p[:-5]] if p[:-5] in docs else self.f(p)  # noqa: E731
+        r = api.affected_by(f, ["Contoso"])
+        self.assertEqual(r["issues_with_affects_data"], len(self.dates) - 1)
+        self.assertIsNotNone(r["note"])
+
+    def test_patch_queue_dedups_newest_wins(self):
+        r = api.patch_queue(self.f, today="2026-12-10")
+        self.assertEqual(r["count"], 1)  # six issues, one product and CVE set
+        row = r["queue"][0]
+        self.assertEqual((row["date"], row["kev_due"], row["severity"]), (self.dates[-1], "2026-12-29", "CRITICAL"))
+        self.assertFalse(row["kev_overdue"])
+        self.assertTrue(api.patch_queue(self.f, today="2026-12-30")["queue"][0]["kev_overdue"])  # control
+        self.assertEqual(api.patch_queue(self.f, products=["Fabrikam"])["count"], 0)
+        self.assertEqual(api.patch_queue(self.f, products=["Contoso"])["count"], 1)
+
+    def test_patch_queue_order(self):
+        def e(product, exploited=False, kev=None, cve="CVE-2026-10000"):
+            x = {"vendor": "Acme", "product": product, "cves": [cve], "exploited": exploited}
+            return {**x, "kev_due": kev} if kev else x
+        def item(n, sev, ents):
+            return {"id": f"i{n}", "title": f"t{n}", "severity": sev, "blocks": [], "affects": ents}
+        docs = {
+            "2026-12-02": {"date": "2026-12-02", "url": "u2", "items": [
+                item(1, "CRITICAL", [e("A")]),
+                item(2, "LOW", [e("B", True, "2026-12-20")]),
+                item(3, "MEDIUM", [e("C", True, "2026-12-15")]),
+                item(4, "HIGH", [e("D", True, "2026-12-15")])]},
+            "2026-12-01": {"date": "2026-12-01", "url": "u1", "items": [
+                item(5, "CRITICAL", [e("F")]),                       # ties A, older: after A
+                item(6, "CRITICAL", [e("C", True, "2026-12-01")]),   # same as C: dropped, newest wins
+                item(7, "LOW", [e("C", False, None, "CVE-2026-20000")])]},  # other CVE: its own row
+        }
+        index = {"issues": [{"date": d} for d in docs]}
+        f = lambda p: index if p == "index.json" else docs[p[:-5]]  # noqa: E731
+        r = api.patch_queue(f, today="2026-12-10")
+        self.assertEqual([(q["product"], q["date"]) for q in r["queue"]],
+                         [("D", "2026-12-02"), ("C", "2026-12-02"), ("B", "2026-12-02"),
+                          ("A", "2026-12-02"), ("F", "2026-12-01"), ("C", "2026-12-01")])
+        self.assertEqual(r["queue"][-1]["cves"], ["CVE-2026-20000"])
+        r = api.patch_queue(f, today="2026-12-10", limit=2)
+        self.assertEqual((len(r["queue"]), r["count"], r["truncated"]), (2, 6, True))
+
+    def test_check_cve(self):
+        r = api.check_cve(self.f, " cve-2026-90001 ")
+        self.assertEqual(r["cve"], "CVE-2026-90001")
+        self.assertEqual(len(r["items"]), len(self.dates))
+        self.assertTrue(all(i["affects"] and i["url"] for i in r["items"]))
+        self.assertTrue(r["also_noted"])  # "Researchers question Contoso's CVE-2026-90001 timeline"
+        with self.assertRaises(api.NotFound):  # control: a well-formed id no issue mentions
+            api.check_cve(self.f, "CVE-2026-99999")
+        with self.assertRaises(ValueError):
+            api.check_cve(self.f, "90001")
+
+
 class EndToEnd(unittest.TestCase):
     """The real server over stdio, reading the fixture folder over HTTP."""
 
@@ -146,7 +225,8 @@ class EndToEnd(unittest.TestCase):
                     names = sorted(t.name for t in (await s.list_tools()).tools)
                     res = await s.call_tool("latest", {})
                     bad = await s.call_tool("get_issue", {"date": "1999-01-01"})
-                    return names, res, bad
+                    aff = await s.call_tool("affected_by", {"products": ["Contoso Gateway"]})
+                    return names, res, bad, aff
 
         def payload(res):
             sc = getattr(res, "structuredContent", None) or getattr(res, "structured_content", None)
@@ -155,11 +235,13 @@ class EndToEnd(unittest.TestCase):
             return json.loads(res.content[0].text)
 
         try:
-            names, res, bad = asyncio.run(run())
+            names, res, bad, aff = asyncio.run(run())
         finally:
             httpd.shutdown()
             shutil.rmtree(d, ignore_errors=True)
-        self.assertEqual(names, ["get_issue", "get_scorecard", "get_tracker", "latest", "list_judgments", "search"])
+        self.assertEqual(names, ["affected_by", "check_cve", "get_issue", "get_scorecard", "get_tracker",
+                                 "latest", "list_judgments", "patch_queue", "search"])
+        self.assertEqual(len(payload(aff)["affected"]), len(dates))  # a list argument survives the wire
         self.assertEqual(payload(res)["date"], dates[-1])
         self.assertEqual(payload(bad)["error"], "not_found")  # control: an issue that doesn't exist
         self.assertIn("1999-01-01", payload(bad)["detail"])

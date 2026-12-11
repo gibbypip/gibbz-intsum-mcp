@@ -23,6 +23,19 @@
         "enterprise"
       ],
       "tracker": "contoso-gateway",
+      "affects": [
+        {
+          "vendor": "Contoso",
+          "product": "Contoso Gateway",
+          "versions": "9.1 through 9.4",
+          "fixed": "9.4.2 and later",
+          "cves": [
+            "CVE-2026-90001"
+          ],
+          "exploited": true,
+          "kev_due": "2026-12-21"
+        }
+      ],
       "blocks": [
         {
           "type": "p",

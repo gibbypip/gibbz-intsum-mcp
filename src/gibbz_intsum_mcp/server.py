@@ -1,10 +1,10 @@
-"""stdio MCP server exposing the gib.bz INTSUM JSON API as six read-only tools.
+"""stdio MCP server exposing the gib.bz INTSUM JSON API as nine read-only tools.
 
 Runs on the MCP Python SDK 2.x (MCPServer) or 1.x (FastMCP).
 Environment:
   GIBBZ_INTSUM_URL   API base (default https://gib.bz/intsum)
   GIBBZ_INTSUM_TTL   seconds to cache each response (default 300)
-  GIBBZ_INTSUM_SCAN  how many recent issues search and get_tracker read (default 30)
+  GIBBZ_INTSUM_SCAN  how many recent issues search and the other scanning tools read (default 30)
 """
 from __future__ import annotations
 
@@ -85,6 +85,35 @@ def get_scorecard() -> dict:
                       "e.g. 'nemesiis'): its items across recent issues and its judgments.")
 def get_tracker(slug: str) -> dict:
     return _call(api.get_tracker, slug)
+
+
+PRIVATE = ("Matching runs inside this server on your machine: the product names never leave it "
+           "(it downloads the published issues and compares locally). ")
+
+
+@mcp.tool(description="Which recent INTSUM items affect the products you run. products is a list of "
+                      "vendor or product names (e.g. ['Fortinet', 'Exchange Server', 'Citrix NetScaler']); "
+                      "a name matches when all its words appear in an item's vendor and product. Returns "
+                      "affected versions, fixed versions, CVEs, exploitation and KEV due date per match, plus "
+                      "also-noted headlines that mention a name. " + PRIVATE +
+                      "Issues published before items carried affects data are not matched (see coverage).")
+def affected_by(products: list[str], since: Optional[str] = None) -> dict:
+    return _call(api.affected_by, products, since)
+
+
+@mcp.tool(description="A patch queue from recent INTSUM issues: one row per affected product and CVE set "
+                      "(newest issue wins), reported-exploited first, then earliest CISA KEV due date, then "
+                      "severity. Rows past their KEV due date carry kev_overdue. Optional products narrows it "
+                      "to your stack (" + PRIVATE.strip() + ") and since (YYYY-MM-DD) bounds it.")
+def patch_queue(since: Optional[str] = None, products: Optional[list[str]] = None, limit: int = 50) -> dict:
+    return _call(api.patch_queue, since, products, limit)
+
+
+@mcp.tool(description="Everything recent INTSUM issues say about one CVE (e.g. CVE-2026-12345): the items "
+                      "that list it as affecting a product or name it in their text, with first action and "
+                      "links, and also-noted headlines that name it.")
+def check_cve(cve: str) -> dict:
+    return _call(api.check_cve, cve)
 
 
 def main() -> None:

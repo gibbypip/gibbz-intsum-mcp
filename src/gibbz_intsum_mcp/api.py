@@ -15,6 +15,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 from . import __version__
@@ -264,6 +265,137 @@ def get_scorecard(fetch: Fetch) -> dict:
         counts[k] = counts.get(k, 0) + 1
     return {"stats": log.get("stats"), "by_kind_and_status": counts,
             "url": "https://gib.bz/intsum/scorecard", "attribution": attribution(log)}
+
+
+# ---------- what items affect (the issue's "affects" data) ----------
+#
+# Each item lists what it affects: vendor, product, versions, fix, CVEs, exploitation and the
+# CISA KEV due date, every value checked against the item's sources before publication. Issues
+# before the field shipped have none; results say how many of the scanned issues carry it.
+
+CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,7}$", re.I)
+SEV_RANK = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+
+
+def words(s: str) -> list[str]:
+    """Lowercase word tokens: ".NET Framework" -> ["net", "framework"], "FortiOS 7.4" -> ["fortios", "7.4"]."""
+    return re.findall(r"[a-z0-9]+(?:\.[a-z0-9]+)*", s.lower())
+
+
+def matcher(products: list[str]):
+    """Each term matches an entry when all its words are among the entry's vendor and product words,
+    so "Fortinet" matches every Fortinet product and "Exchange Server" matches "Microsoft Exchange
+    Server". Returns a function entry -> the first term that matched, or None."""
+    terms = [(p, set(words(p))) for p in products if words(p)]
+    if not terms:
+        raise ValueError("give at least one vendor or product name")
+
+    def match(e: dict) -> str | None:
+        have = set(words(f"{e.get('vendor', '')} {e.get('product', '')}"))
+        return next((p for p, w in terms if w <= have), None)
+    return match
+
+
+def scan(fetch: Fetch, since: str | None):
+    """Recent issues, newest first, down to `since`, at most GIBBZ_INTSUM_SCAN of them."""
+    if since and not DATE_RE.match(since):
+        raise ValueError("since must be YYYY-MM-DD")
+    for entry in issues(fetch)[:scan_limit()]:
+        if since and entry.get("date", "") < since:
+            return
+        yield fetch(f"{entry['date']}.json")
+
+
+def affected_row(doc: dict, it: dict, e: dict) -> dict:
+    return {"date": doc.get("date"), "item": it.get("id"), "title": it.get("title"),
+            "severity": it.get("severity"), "url": item_url(doc, it.get("id", "")),
+            "first_action": first_action(it),
+            **{k: e.get(k) for k in ("vendor", "product", "versions", "fixed", "cves", "exploited", "kev_due")
+               if e.get(k) is not None}}
+
+
+def coverage(docs: list[dict]) -> dict:
+    """How many scanned issues carry affects data, so an empty answer isn't read as "all clear"."""
+    with_data = [d.get("date") for d in docs if any("affects" in it for it in d.get("items", []))]
+    return {"issues_scanned": len(docs), "issues_with_affects_data": len(with_data),
+            "note": "Issues published before items carried affects data are not matched; search covers their text."
+            if len(with_data) < len(docs) else None}
+
+
+def affected_by(fetch: Fetch, products: list[str], since: str | None = None) -> dict:
+    match = matcher(products)
+    docs, hits, mentions = [], [], []
+    for doc in scan(fetch, since):
+        docs.append(doc)
+        for it in doc.get("items", []):
+            for e in it.get("affects") or []:
+                term = match(e)
+                if term:
+                    hits.append({"matched": term, **affected_row(doc, it, e)})
+        # Also noted rows have no structured data: report headline mentions separately.
+        for n in doc.get("noted", []):
+            text = set(words(f"{n.get('title', '')} {n.get('title_en') or ''}"))
+            term = next((p for p in products if words(p) and set(words(p)) <= text), None)
+            if term:
+                mentions.append({"matched": term, "date": doc.get("date"), "title": n.get("title_en") or n.get("title"),
+                                 "publisher": n.get("publisher"), "url": n.get("url"), "reason": n.get("reason")})
+    return {"products": products, "affected": hits, "also_noted_mentions": mentions, **coverage(docs),
+            "attribution": attribution(docs[0] if docs else {})}
+
+
+def patch_queue(fetch: Fetch, since: str | None = None, products: list[str] | None = None,
+                limit: int = 50, today: str | None = None) -> dict:
+    """Every affected product in recent issues, one row per product and CVE set (the newest issue's
+    entry wins), ordered: reported exploited first, then the earliest KEV due date, then severity."""
+    match = matcher(products) if products else None
+    today = today or datetime.now(timezone.utc).date().isoformat()
+    limit = max(1, min(int(limit), 200))
+    docs, rows, seen = [], [], set()
+    for doc in scan(fetch, since):
+        docs.append(doc)
+        for it in doc.get("items", []):
+            for e in it.get("affects") or []:
+                if match and not match(e):
+                    continue
+                key = (str(e.get("vendor", "")).lower(), str(e.get("product", "")).lower(),
+                       tuple(sorted(c.upper() for c in e.get("cves") or [])))
+                if key in seen:  # newest first, so an older issue's entry for the same thing is skipped
+                    continue
+                seen.add(key)
+                row = affected_row(doc, it, e)
+                if e.get("kev_due"):
+                    row["kev_overdue"] = e["kev_due"] < today
+                rows.append(row)
+    rows.sort(key=lambda r: r.get("date") or "", reverse=True)  # stable sorts: newest is the last tiebreak
+    rows.sort(key=lambda r: (not r.get("exploited"), r.get("kev_due") or "9999-99-99",
+                             SEV_RANK.get(r.get("severity"), 9)))
+    return {"queue": rows[:limit], "count": len(rows), "truncated": len(rows) > limit, "as_of": today,
+            "order": "reported exploited first, then earliest KEV due date, then severity, then newest",
+            **coverage(docs), "attribution": attribution(docs[0] if docs else {})}
+
+
+def check_cve(fetch: Fetch, cve: str) -> dict:
+    if not CVE_RE.match(cve.strip()):
+        raise ValueError("cve must look like CVE-2026-12345")
+    cve = cve.strip().upper()
+    docs, items, noted = [], [], []
+    for doc in scan(fetch, None):
+        docs.append(doc)
+        for it in doc.get("items", []):
+            entries = [e for e in it.get("affects") or [] if cve in (c.upper() for c in e.get("cves") or [])]
+            named = cve in " ".join([it.get("title", "")] + text_of(it.get("blocks", []))).upper()
+            if entries or named:
+                items.append({"date": doc.get("date"), **item_summary(doc, it),
+                              "affects": [{k: e[k] for k in ("vendor", "product", "versions", "fixed", "exploited", "kev_due")
+                                           if e.get(k) is not None} for e in entries]})
+        for n in doc.get("noted", []):
+            if cve in f"{n.get('title', '')} {n.get('title_en') or ''}".upper():
+                noted.append({"date": doc.get("date"), "title": n.get("title_en") or n.get("title"),
+                              "publisher": n.get("publisher"), "url": n.get("url"), "reason": n.get("reason")})
+    if not items and not noted:
+        raise NotFound(f"{cve} is not in the last {len(docs)} issue(s)")
+    return {"cve": cve, "items": items, "also_noted": noted, "issues_scanned": len(docs),
+            "attribution": attribution(docs[0] if docs else {})}
 
 
 def get_tracker(fetch: Fetch, slug: str) -> dict:
