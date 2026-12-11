@@ -99,7 +99,8 @@ class Queries(unittest.TestCase):
         for st in {j["status"] for j in allj}:
             got = api.list_judgments(self.f, status=st)["judgments"]
             self.assertTrue(got and all(j["status"] == st for j in got))
-        self.assertFalse(api.list_judgments(self.f, status="no-such-status")["judgments"])  # control
+        with self.assertRaises(ValueError):  # control: an unknown status is refused, not an empty list
+            api.list_judgments(self.f, status="no-such-status")
         fc = api.list_judgments(self.f, kind="forecast")["judgments"]
         self.assertTrue(fc and all(j["kind"] == "forecast" for j in fc))
 
@@ -198,6 +199,31 @@ class Queries(unittest.TestCase):
         with self.assertRaises(ValueError):
             api.check_cve(self.f, "90001")
 
+
+    def test_inputs_refused_not_silently_empty(self):
+        # a date with the right shape but no such day is refused everywhere a date is taken
+        for bad in ("2026-13-45", "2026-02-30"):
+            with self.assertRaises(ValueError):
+                api.get_issue(self.f, bad)
+            with self.assertRaises(ValueError):
+                api.search(self.f, "contoso", since=bad)
+            with self.assertRaises(ValueError):
+                api.patch_queue(self.f, since=bad)
+            with self.assertRaises(ValueError):
+                api.changes_since(self.f, bad)
+        self.assertTrue(api.search(self.f, "contoso", since="2026-02-28")["results"])  # control: a real date
+        # an unknown judgment filter is an error, not an empty list
+        for kw in ({"status": "nonsense"}, {"kind": "prophecy"}, {"tracker": "../x"}):
+            with self.assertRaises(ValueError):
+                api.list_judgments(self.f, **kw)
+        counts = api.get_scorecard(self.f)["by_kind_and_status"]
+        self.assertEqual(api.list_judgments(self.f, status="open")["count"],  # control: a known status
+                         counts.get("forecast:open", 0) + counts.get("assessment:open", 0))
+        self.assertGreater(api.list_judgments(self.f, status="open")["count"], 0)
+        # the product list is capped; the cap itself is allowed
+        with self.assertRaises(ValueError):
+            api.affected_by(self.f, ["Contoso"] * (api.MAX_PRODUCTS + 1))
+        self.assertEqual(len(api.affected_by(self.f, ["Contoso"] * api.MAX_PRODUCTS)["affected"]), len(self.dates))
 
     def docs_fetch(self):
         """Editable copies of the fixture issues and judgment log, served like the API."""
@@ -393,12 +419,14 @@ class EndToEnd(unittest.TestCase):
             async with stdio_client(params) as (r, w):
                 async with ClientSession(r, w) as s:
                     await s.initialize()
-                    names = sorted(t.name for t in (await s.list_tools()).tools)
+                    listed = (await s.list_tools()).tools
+                    names = sorted(t.name for t in listed)
+                    hints = {t.name: t.annotations for t in listed}
                     res = await s.call_tool("latest", {})
                     bad = await s.call_tool("get_issue", {"date": "1999-01-01"})
                     aff = await s.call_tool("affected_by", {"products": ["Contoso Gateway"]})
                     one = await s.call_tool("get_issue", {"date": "latest", "item": "1"})
-                    return names, res, bad, aff, one
+                    return names, res, bad, aff, one, hints
 
         def payload(res):
             sc = getattr(res, "structuredContent", None) or getattr(res, "structured_content", None)
@@ -407,7 +435,7 @@ class EndToEnd(unittest.TestCase):
             return json.loads(res.content[0].text)
 
         try:
-            names, res, bad, aff, one = asyncio.run(run())
+            names, res, bad, aff, one, hints = asyncio.run(run())
         finally:
             httpd.shutdown()
             httpd.server_close()
@@ -416,6 +444,13 @@ class EndToEnd(unittest.TestCase):
                                  "get_scorecard", "get_tracker", "latest", "list_judgments", "patch_queue",
                                  "search", "weekly_brief"])
         self.assertEqual(payload(one)["item"]["id"], f"{dates[-1].replace('-', '')}-01")
+        # every tool tells clients it only reads (1.x and 2.x spell the hints differently)
+        def hint(a, snake):
+            camel = snake.split("_")[0] + "".join(w.title() for w in snake.split("_")[1:])
+            return getattr(a, snake, None) if hasattr(a, snake) else getattr(a, camel, None)
+        for name, a in hints.items():
+            self.assertIsNotNone(a, name)
+            self.assertEqual((hint(a, "read_only_hint"), hint(a, "destructive_hint")), (True, False), name)
         self.assertEqual(len(payload(aff)["affected"]), len(dates))  # a list argument survives the wire
         self.assertEqual(payload(res)["date"], dates[-1])
         self.assertEqual(payload(bad)["error"], "not_found")  # control: an issue that doesn't exist

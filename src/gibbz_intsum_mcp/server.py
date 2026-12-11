@@ -35,6 +35,30 @@ except TypeError:  # 1.x takes neither
 fetch = api.HttpFetch()
 
 
+def _read_only():
+    """Every tool only reads gib.bz. 2.x names the hints in snake_case, 1.x in camelCase."""
+    try:
+        from mcp.types import ToolAnnotations
+    except ImportError:
+        return None
+    hints = {"read_only_hint": True, "destructive_hint": False, "idempotent_hint": True, "open_world_hint": True}
+    if "read_only_hint" not in ToolAnnotations.model_fields:
+        hints = {k.split("_")[0] + "".join(w.title() for w in k.split("_")[1:]): v for k, v in hints.items()}
+    return ToolAnnotations(**hints)
+
+
+READ_ONLY = _read_only()
+_tool = mcp.tool
+
+
+def tool(description: str):
+    """mcp.tool with the read-only annotations, where this SDK takes them."""
+    try:
+        return _tool(description=description, annotations=READ_ONLY)
+    except TypeError:
+        return _tool(description=description)
+
+
 def _call(fn, *args, **kw):
     try:
         return fn(fetch, *args, **kw)
@@ -46,14 +70,14 @@ def _call(fn, *args, **kw):
         return {"error": "unavailable", "detail": f"gib.bz could not be reached: {e}"}
 
 
-@mcp.tool(description="The latest INTSUM issue: bottom line, items with severity and first action, "
+@tool("The latest INTSUM issue: bottom line, items with severity and first action, "
                       "and judgment IDs. With audience (smb, msp, enterprise or executive), adds that "
                       "audience's lede and actions and keeps only its items.")
 def latest(audience: Optional[str] = None) -> dict:
     return _call(api.latest, audience)
 
 
-@mcp.tool(description="One INTSUM issue in full, by date (YYYY-MM-DD) or 'latest': items with every "
+@tool("One INTSUM issue in full, by date (YYYY-MM-DD) or 'latest': items with every "
                       "block, audience views, tear line, also-noted headlines, sources and judgments. "
                       "Give item (an id like 20261210-01, or its number like 1) for just that item with the "
                       "sources it cites and its judgments, which is far smaller than a whole issue. "
@@ -64,14 +88,14 @@ def get_issue(date: str = "latest", include_hunts: bool = True, item: Optional[s
     return _call(api.get_issue, date, include_hunts)
 
 
-@mcp.tool(description="Search recent INTSUM issues for items and also-noted headlines containing every "
+@tool("Search recent INTSUM issues for items and also-noted headlines containing every "
                       "word of the query (case-insensitive). Optional desk (e.g. exploitation, "
                       "ransomware, actors) and since (YYYY-MM-DD). Returns item links and snippets.")
 def search(query: str, desk: Optional[str] = None, since: Optional[str] = None, limit: int = 20) -> dict:
     return _call(api.search, query, desk, since, limit)
 
 
-@mcp.tool(description="INTSUM judgments (forecasts and assessments) from the scorecard log. Filter by "
+@tool("INTSUM judgments (forecasts and assessments) from the scorecard log. Filter by "
                       "status (open, true, false, held, revised, withdrawn, unresolvable), tracker slug, "
                       "or kind (forecast, assessment).")
 def list_judgments(status: Optional[str] = None, tracker: Optional[str] = None,
@@ -79,13 +103,13 @@ def list_judgments(status: Optional[str] = None, tracker: Optional[str] = None,
     return _call(api.list_judgments, status, tracker, kind)
 
 
-@mcp.tool(description="The INTSUM scorecard: forecast resolution counts, calibration bands, Brier score "
+@tool("The INTSUM scorecard: forecast resolution counts, calibration bands, Brier score "
                       "and assessment outcomes.")
 def get_scorecard() -> dict:
     return _call(api.get_scorecard)
 
 
-@mcp.tool(description="Everything INTSUM has published about one tracked topic or country file (slug, "
+@tool("Everything INTSUM has published about one tracked topic or country file (slug, "
                       "e.g. 'nemesiis'): its items across recent issues and its judgments.")
 def get_tracker(slug: str) -> dict:
     return _call(api.get_tracker, slug)
@@ -95,7 +119,7 @@ PRIVATE = ("Matching runs inside this server on your machine: the product names 
            "(it downloads the published issues and compares locally). ")
 
 
-@mcp.tool(description="Which recent INTSUM items affect the products you run. products is a list of "
+@tool("Which recent INTSUM items affect the products you run. products is a list of "
                       "vendor or product names (e.g. ['Fortinet', 'Exchange Server', 'Citrix NetScaler']); "
                       "a name matches when all its words appear in an item's vendor and product. Returns "
                       "affected versions, fixed versions, CVEs, exploitation and KEV due date per match, plus "
@@ -105,7 +129,7 @@ def affected_by(products: list[str], since: Optional[str] = None) -> dict:
     return _call(api.affected_by, products, since)
 
 
-@mcp.tool(description="A patch queue from recent INTSUM issues: one row per affected product and CVE set "
+@tool("A patch queue from recent INTSUM issues: one row per affected product and CVE set "
                       "(newest issue wins), reported-exploited first, then earliest CISA KEV due date, then "
                       "severity. Rows past their KEV due date carry kev_overdue. Optional products narrows it "
                       "to your stack (" + PRIVATE.strip() + ") and since (YYYY-MM-DD) bounds it.")
@@ -113,14 +137,14 @@ def patch_queue(since: Optional[str] = None, products: Optional[list[str]] = Non
     return _call(api.patch_queue, since, products, limit)
 
 
-@mcp.tool(description="Everything recent INTSUM issues say about one CVE (e.g. CVE-2026-12345): the items "
+@tool("Everything recent INTSUM issues say about one CVE (e.g. CVE-2026-12345): the items "
                       "that list it as affecting a product or name it in their text, with first action and "
                       "links, and also-noted headlines that name it.")
 def check_cve(cve: str) -> dict:
     return _call(api.check_cve, cve)
 
 
-@mcp.tool(description="Detection content from an INTSUM issue (date or 'latest'), optionally one item: each "
+@tool("Detection content from an INTSUM issue (date or 'latest'), optionally one item: each "
                       "hunt's hypothesis, what to look for, data sources and ATT&CK techniques, with its Sigma "
                       "rule and Splunk SPL and Microsoft KQL queries, plus the issue's indicator (IOC) tables. "
                       "format is all, sigma, splunk or kql.")
@@ -128,13 +152,13 @@ def get_hunts(date: str = "latest", item: Optional[str] = None, format: str = "a
     return _call(api.get_hunts, date, item, format)
 
 
-@mcp.tool(description="What changed after a date you last read (YYYY-MM-DD): issues published since, "
+@tool("What changed after a date you last read (YYYY-MM-DD): issues published since, "
                       "corrections made to earlier issues, and judgments issued, resolved or revisited.")
 def changes_since(since: str) -> dict:
     return _call(api.changes_since, since)
 
 
-@mcp.tool(description="An executive roll-up of one week of INTSUM (Monday to Sunday): each issue's bottom "
+@tool("An executive roll-up of one week of INTSUM (Monday to Sunday): each issue's bottom "
                       "line and executive lede and actions, the week's high and critical items, counts by "
                       "severity, and judgments issued and resolved. week is 'latest', an ISO week such as "
                       "2026-W50, or any date in the week. Everything is quoted from the issues.")

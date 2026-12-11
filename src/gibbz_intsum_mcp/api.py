@@ -115,13 +115,24 @@ def issues(fetch: Fetch) -> list[dict]:
     return sorted(idx, key=lambda i: i.get("date", ""), reverse=True)
 
 
+def is_date(s: str | None) -> bool:
+    """A real calendar date written YYYY-MM-DD (2026-13-45 has the shape but isn't one)."""
+    if not (isinstance(s, str) and DATE_RE.match(s)):
+        return False
+    try:
+        Date.fromisoformat(s)
+    except ValueError:
+        return False
+    return True
+
+
 def issue(fetch: Fetch, date: str) -> dict:
     if date == "latest":
         idx = issues(fetch)
         if not idx:
             raise NotFound("no issues published yet")
         date = idx[0]["date"]
-    if not DATE_RE.match(date):
+    if not is_date(date):
         raise ValueError("date must be YYYY-MM-DD or 'latest'")
     try:
         return fetch(f"{date}.json")
@@ -249,8 +260,19 @@ def search(fetch: Fetch, query: str, desk: str | None = None, since: str | None 
             "truncated": len(hits) > limit, "attribution": attribution(lic or {})}
 
 
+JUDGMENT_STATUSES = ("open", "true", "false", "held", "revised", "withdrawn", "unresolvable")
+JUDGMENT_KINDS = ("forecast", "assessment")
+
+
 def list_judgments(fetch: Fetch, status: str | None = None, tracker: str | None = None,
                    kind: str | None = None) -> dict:
+    # An unknown filter would silently match nothing, which reads as "no judgments".
+    if status and status not in JUDGMENT_STATUSES:
+        raise ValueError(f"status must be one of {', '.join(JUDGMENT_STATUSES)}")
+    if kind and kind not in JUDGMENT_KINDS:
+        raise ValueError(f"kind must be one of {', '.join(JUDGMENT_KINDS)}")
+    if tracker and not SLUG_RE.match(tracker):
+        raise ValueError("tracker slug is lowercase letters, digits and hyphens")
     log = fetch("judgments.json")
     out = []
     for j in log.get("judgments", []):
@@ -288,6 +310,7 @@ def get_scorecard(fetch: Fetch) -> dict:
 
 CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,7}$", re.I)
 SEV_RANK = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+MAX_PRODUCTS = 500
 
 
 def words(s: str) -> list[str]:
@@ -299,6 +322,8 @@ def matcher(products: list[str]):
     """Each term matches an entry when all its words are among the entry's vendor and product words,
     so "Fortinet" matches every Fortinet product and "Exchange Server" matches "Microsoft Exchange
     Server". Returns a function entry -> the first term that matched, or None."""
+    if len(products) > MAX_PRODUCTS:
+        raise ValueError(f"give at most {MAX_PRODUCTS} vendor or product names")
     terms = [(p, set(words(p))) for p in products if words(p)]
     if not terms:
         raise ValueError("give at least one vendor or product name")
@@ -312,8 +337,8 @@ def matcher(products: list[str]):
 def scan(fetch: Fetch, since: str | None):
     """Recent issues, newest first, down to `since`, at most GIBBZ_INTSUM_SCAN of them. A fetcher with
     `many` gets each batch at once; a caller that stops early leaves at most one batch unread."""
-    if since and not DATE_RE.match(since):
-        raise ValueError("since must be YYYY-MM-DD")
+    if since and not is_date(since):
+        raise ValueError("since must be a date, YYYY-MM-DD")
     paths = [f"{e['date']}.json" for e in issues(fetch)[:scan_limit()]
              if not since or e.get("date", "") >= since]
     step = getattr(fetch, "WORKERS", 1)
@@ -505,8 +530,8 @@ def day(ts: str | None) -> str:
 def changes_since(fetch: Fetch, since: str) -> dict:
     """What a reader who last looked on `since` hasn't seen: issues published after it, corrections
     dated after it, and judgments issued, resolved or revisited after it."""
-    if not DATE_RE.match(since or ""):
-        raise ValueError("since must be YYYY-MM-DD: the date you last read")
+    if not is_date(since):
+        raise ValueError("since must be a date, YYYY-MM-DD: the date you last read")
     new, corrections, scanned, lic = [], [], 0, None
     for doc in scan(fetch, None):
         lic = lic or doc
