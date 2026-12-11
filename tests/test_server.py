@@ -479,8 +479,7 @@ class EndToEnd(unittest.TestCase):
         init, res = asyncio.run(run())
         info = getattr(init, "server_info", None) or getattr(init, "serverInfo", None)
         from gibbz_intsum_mcp import __version__
-        if hasattr(init, "server_info"):  # mcp 2.x reports the package version
-            self.assertEqual(info.version, __version__)
+        self.assertEqual(info.version, __version__)  # the package's version on both SDKs, not mcp's
         text = res.content[0].text
         self.assertEqual(json.loads(text)["error"], "unavailable")
 
