@@ -294,6 +294,82 @@ class Queries(unittest.TestCase):
                 api.weekly_brief(self.f, bad)
 
 
+class Http(unittest.TestCase):
+    """HttpFetch against a slow local server: gzip, parallel batches, and no fetching past one batch."""
+
+    def setUp(self):
+        import gzip, time
+        state = self.state = {"inflight": 0, "peak": 0, "issues": 0, "gzip": 0, "offer_gzip": True}
+        lock = threading.Lock()
+        dates = [f"2026-11-{d:02d}" for d in range(1, 13)]
+        self.dates = dates
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                name = self.path.lstrip("/")
+                if name == "index.json":
+                    doc = {"issues": [{"date": d} for d in dates]}
+                elif name[:-5] in dates:
+                    d = name[:-5]
+                    doc = {"date": d, "url": f"u/{d}", "items": [
+                        {"id": d.replace("-", "") + "-01", "title": "alpha" if d == dates[-1] else "beta",
+                         "blocks": []}]}
+                    with lock:
+                        state["issues"] += 1
+                        state["inflight"] += 1
+                        state["peak"] = max(state["peak"], state["inflight"])
+                    time.sleep(0.15)
+                    with lock:
+                        state["inflight"] -= 1
+                else:
+                    self.send_response(404); self.end_headers(); return
+                body = json.dumps(doc).encode()
+                self.send_response(200)
+                if state["offer_gzip"] and "gzip" in (self.headers.get("Accept-Encoding") or ""):
+                    body = gzip.compress(body)
+                    self.send_header("Content-Encoding", "gzip")
+                    with lock:
+                        state["gzip"] += 1
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.httpd.server_port}"
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def test_parallel_gzip(self):
+        r = api.search(api.HttpFetch(self.base), "beta")
+        self.assertEqual((r["issues_scanned"], len(r["results"])), (12, 11))
+        self.assertEqual(self.state["issues"], 12)
+        self.assertGreater(self.state["peak"], 1)  # issues came down at the same time
+        self.assertEqual(self.state["gzip"], 13)   # index and every issue, compressed
+
+    def test_one_worker_is_sequential(self):  # control for the peak above
+        class One(api.HttpFetch):
+            WORKERS = 1
+        api.search(One(self.base), "beta")
+        self.assertEqual(self.state["peak"], 1)
+
+    def test_plain_server(self):  # control: a server that doesn't compress still parses
+        self.state["offer_gzip"] = False
+        r = api.search(api.HttpFetch(self.base), "alpha")
+        self.assertEqual(r["results"][0]["date"], self.dates[-1])
+        self.assertEqual(self.state["gzip"], 0)
+
+    def test_early_stop_reads_one_batch(self):
+        r = api.search(api.HttpFetch(self.base), "alpha", limit=1)  # the newest issue answers it
+        self.assertEqual(len(r["results"]), 1)
+        self.assertEqual(self.state["issues"], api.HttpFetch.WORKERS)  # not all 12
+
+
 class EndToEnd(unittest.TestCase):
     """The real server over stdio, reading the fixture folder over HTTP."""
 
@@ -334,6 +410,7 @@ class EndToEnd(unittest.TestCase):
             names, res, bad, aff, one = asyncio.run(run())
         finally:
             httpd.shutdown()
+            httpd.server_close()
             shutil.rmtree(d, ignore_errors=True)
         self.assertEqual(names, ["affected_by", "changes_since", "check_cve", "get_hunts", "get_issue",
                                  "get_scorecard", "get_tracker", "latest", "list_judgments", "patch_queue",

@@ -43,7 +43,7 @@ Any client that takes a JSON config:
 | `GIBBZ_INTSUM_TTL` | `300` | seconds each response is cached |
 | `GIBBZ_INTSUM_SCAN` | `30` | how many recent issues the tools that look across issues read |
 
-Responses are cached for five minutes, and the server never fetches more than it needs to answer the call.
+Responses are cached for five minutes and downloaded compressed. Tools that read across issues fetch them six at a time, so a search that finds its answer early reads at most one batch more than it needed.
 
 ## License
 

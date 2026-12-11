@@ -8,6 +8,7 @@ The functions take a `fetch(path) -> dict` callable, so tests run against fixtur
 """
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date as Date, datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -35,7 +37,9 @@ class NotFound(Exception):
 
 
 class HttpFetch:
-    """GET <base>/<path> as JSON, cached in memory for `ttl` seconds. One request at a time."""
+    """GET <base>/<path> as JSON (gzip when the server offers it), cached in memory for `ttl` seconds.
+    The lock guards only the cache, so `many` can fetch several issues at once."""
+    WORKERS = 6
 
     def __init__(self, base: str | None = None, ttl: float | None = None, timeout: float = 20):
         self.base = (base or os.environ.get("GIBBZ_INTSUM_URL") or DEFAULT_BASE).rstrip("/")
@@ -49,17 +53,34 @@ class HttpFetch:
             hit = self._cache.get(path)
             if hit and time.monotonic() - hit[0] < self.ttl:
                 return hit[1]
-            req = urllib.request.Request(f"{self.base}/{path}",
-                                         headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-            try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                    data = json.loads(r.read().decode("utf-8"))
-            except urllib.error.HTTPError as e:
-                if e.code == 404:
-                    raise NotFound(path) from None
-                raise
+        req = urllib.request.Request(f"{self.base}/{path}",
+                                     headers={"User-Agent": USER_AGENT, "Accept": "application/json",
+                                              "Accept-Encoding": "gzip"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                body = r.read()
+                if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                    body = gzip.decompress(body)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise NotFound(path) from None
+            raise
+        data = json.loads(body.decode("utf-8"))
+        with self._lock:
             self._cache[path] = (time.monotonic(), data)
-            return data
+        return data
+
+    def many(self, paths: list[str]) -> None:
+        """Warm the cache for several paths at once. Errors surface on the later single fetch."""
+        todo = [p for p in paths if p not in self._cache]
+        if len(todo) < 2:
+            return
+        with ThreadPoolExecutor(max_workers=min(self.WORKERS, len(todo))) as pool:
+            for fut in [pool.submit(self, p) for p in todo]:
+                try:
+                    fut.result()
+                except Exception:  # noqa: BLE001 - reported by the caller's own fetch
+                    pass
 
 
 def file_fetch(root: str) -> Fetch:
@@ -196,14 +217,9 @@ def search(fetch: Fetch, query: str, desk: str | None = None, since: str | None 
     terms = [t for t in query.lower().split() if t]
     if not terms:
         raise ValueError("query is empty")
-    if since and not DATE_RE.match(since):
-        raise ValueError("since must be YYYY-MM-DD")
     limit = max(1, min(int(limit), 100))
     scanned, hits, lic = 0, [], None
-    for entry in issues(fetch)[:scan_limit()]:
-        if since and entry.get("date", "") < since:
-            break
-        doc = fetch(f"{entry['date']}.json")
+    for doc in scan(fetch, since):
         lic = lic or doc
         scanned += 1
         for it in doc.get("items", []):
@@ -294,13 +310,18 @@ def matcher(products: list[str]):
 
 
 def scan(fetch: Fetch, since: str | None):
-    """Recent issues, newest first, down to `since`, at most GIBBZ_INTSUM_SCAN of them."""
+    """Recent issues, newest first, down to `since`, at most GIBBZ_INTSUM_SCAN of them. A fetcher with
+    `many` gets each batch at once; a caller that stops early leaves at most one batch unread."""
     if since and not DATE_RE.match(since):
         raise ValueError("since must be YYYY-MM-DD")
-    for entry in issues(fetch)[:scan_limit()]:
-        if since and entry.get("date", "") < since:
-            return
-        yield fetch(f"{entry['date']}.json")
+    paths = [f"{e['date']}.json" for e in issues(fetch)[:scan_limit()]
+             if not since or e.get("date", "") >= since]
+    step = getattr(fetch, "WORKERS", 1)
+    for i in range(0, len(paths), step):
+        if hasattr(fetch, "many"):
+            fetch.many(paths[i:i + step])
+        for p in paths[i:i + step]:
+            yield fetch(p)
 
 
 def affected_row(doc: dict, it: dict, e: dict) -> dict:
@@ -487,8 +508,7 @@ def changes_since(fetch: Fetch, since: str) -> dict:
     if not DATE_RE.match(since or ""):
         raise ValueError("since must be YYYY-MM-DD: the date you last read")
     new, corrections, scanned, lic = [], [], 0, None
-    for entry in issues(fetch)[:scan_limit()]:
-        doc = fetch(f"{entry['date']}.json")
+    for doc in scan(fetch, None):
         lic = lic or doc
         scanned += 1
         if doc.get("date", "") > since:
@@ -545,6 +565,8 @@ def weekly_brief(fetch: Fetch, week: str = "latest") -> dict:
     if not days:
         raise NotFound(f"no INTSUM issues in {label} ({start} to {end})")
     out_issues, top, counts = [], [], {}
+    if hasattr(fetch, "many"):
+        fetch.many([f"{d}.json" for d in days])
     for d in days:
         doc = fetch(f"{d}.json")
         ex = (doc.get("audiences") or {}).get("executive")
@@ -576,8 +598,7 @@ def get_tracker(fetch: Fetch, slug: str) -> dict:
     if not SLUG_RE.match(slug):
         raise ValueError("tracker slug is lowercase letters, digits and hyphens")
     items, lic, scanned = [], None, 0
-    for entry in issues(fetch)[:scan_limit()]:
-        doc = fetch(f"{entry['date']}.json")
+    for doc in scan(fetch, None):
         lic = lic or doc
         scanned += 1
         items += [{"date": doc.get("date"), **item_summary(doc, it)}
