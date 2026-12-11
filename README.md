@@ -19,7 +19,7 @@ An MCP server for [gib.bz INTSUM](https://gib.bz/intsum), a daily open-source cy
 | `patch_queue(since?, products?, limit?)` | One row per affected product and CVE set: reported exploited first, then earliest KEV due date, then severity. |
 | `check_cve(cve)` | Every recent item and noted headline that names one CVE, with its first action. |
 
-`affected_by` and `patch_queue` match your product list inside the server on your machine. The list is never sent to gib.bz: the server downloads the published issues and compares them locally. Items carry structured `affects` data from the 2026-12-12 issue on, and each answer says how many of the issues it read have it, so an empty answer over older issues doesn't mean you're clear. `check_cve` also reads item text, so it covers older issues too.
+`affected_by` and `patch_queue` match your product list inside the server on your machine. The list is never sent to gib.bz: the server downloads the published issues and compares them locally. Items carry structured `affects` data from the 2026-12-11 issue on, and each answer says how many of the issues it read have it, so an empty answer over older issues doesn't mean you're clear. `check_cve` also reads item text, so it covers older issues too.
 
 ## Install
 
