@@ -15,7 +15,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import date as Date, datetime, timedelta, timezone
 from typing import Any, Callable
 
 from . import __version__
@@ -160,7 +160,7 @@ def judgment_status(j: dict) -> str:
     return (revisits[-1].get("outcome") if revisits else None) or "open"
 
 
-# ---------- the six queries ----------
+# ---------- the queries ----------
 
 def latest(fetch: Fetch, audience: str | None = None) -> dict:
     doc = issue(fetch, "latest")
@@ -186,10 +186,7 @@ def get_issue(fetch: Fetch, date: str, include_hunts: bool = True) -> dict:
     doc = json.loads(json.dumps(issue(fetch, date)))  # a copy, so trimming never touches the cache
     if not include_hunts:
         for it in doc.get("items", []):
-            for b in it.get("blocks", []):
-                if b.get("type") == "hunt":
-                    b.pop("sigma", None)
-                    b.pop("queries", None)
+            trim_hunts(it.get("blocks", []))
     doc["attribution"] = attribution(doc)
     return doc
 
@@ -396,6 +393,183 @@ def check_cve(fetch: Fetch, cve: str) -> dict:
         raise NotFound(f"{cve} is not in the last {len(docs)} issue(s)")
     return {"cve": cve, "items": items, "also_noted": noted, "issues_scanned": len(docs),
             "attribution": attribution(docs[0] if docs else {})}
+
+
+CITE_RE = re.compile(r"\[(S\d+(?:\s*,\s*S\d+)*)\]")
+HUNT_FORMATS = ("all", "sigma", "splunk", "kql")
+
+
+def find_item(doc: dict, item: str) -> dict:
+    """An item by full id (20261209-01) or by its number in the issue (01 or 1)."""
+    want = item.strip()
+    for it in doc.get("items", []):
+        iid = it.get("id", "")
+        if want == iid or (want.isdigit() and iid.rsplit("-", 1)[-1].lstrip("0") == want.lstrip("0")):
+            return it
+    raise NotFound(f"no item {item!r} in the {doc.get('date')} issue; it has "
+                   f"{', '.join(i.get('id', '') for i in doc.get('items', []))}")
+
+
+def cited(node: Any) -> list[str]:
+    """Source ids cited as [S1] or [S1, S4] anywhere in the prose, in first-cited order."""
+    ids = [x.strip() for s in text_of(node) for g in CITE_RE.findall(s) for x in g.split(",")]
+    return list(dict.fromkeys(ids))
+
+
+def trim_hunts(blocks: list[dict]) -> None:
+    for b in blocks:
+        if b.get("type") == "hunt":
+            b.pop("sigma", None)
+            b.pop("queries", None)
+
+
+def get_item(fetch: Fetch, date: str, item: str, include_hunts: bool = True) -> dict:
+    """One item with only the sources it cites and the judgments it carries."""
+    doc = issue(fetch, date)
+    it = json.loads(json.dumps(find_item(doc, item)))
+    if not include_hunts:
+        trim_hunts(it.get("blocks", []))
+    ids = cited([it.get("blocks", []), it.get("analyst_note") or ""])
+    log = fetch("judgments.json").get("judgments", [])
+    out = {"date": doc.get("date"), "url": item_url(doc, it.get("id", "")), "item": it,
+           "sources": [s for s in doc.get("sources", []) if s.get("id") in ids],
+           "judgments": [{k: j[k] for k in ("id", "kind", "text", "confidence", "probability", "horizon",
+                                           "revisit", "disconfirm") if j.get(k) is not None}
+                         | {"status": judgment_status(j)}
+                         for j in log if j.get("item") == it.get("id")],
+           "attribution": attribution(doc)}
+    if doc.get("corrections"):
+        out["corrections"] = doc["corrections"]
+    return out
+
+
+def get_hunts(fetch: Fetch, date: str = "latest", item: str | None = None, fmt: str = "all") -> dict:
+    """Hunt hypotheses with their Sigma rule and SPL/KQL queries, and the IOC tables, for an issue or
+    one item. fmt picks the rule formats returned: all, sigma, splunk or kql."""
+    if fmt not in HUNT_FORMATS:
+        raise ValueError(f"format must be one of {', '.join(HUNT_FORMATS)}")
+    doc = issue(fetch, date)
+    its = [find_item(doc, item)] if item else doc.get("items", [])
+    hunts, iocs = [], []
+    for it in its:
+        base = {"item": it.get("id"), "title": it.get("title"), "url": item_url(doc, it.get("id", ""))}
+        for b in it.get("blocks", []):
+            if b.get("type") == "hunt":
+                h = {**base, **{k: b[k] for k in ("hypothesis", "look_for", "data_sources", "techniques")
+                                if k in b}}
+                q = b.get("queries") or {}
+                if fmt in ("all", "sigma") and b.get("sigma"):
+                    h["sigma"] = b["sigma"]
+                for lang in ("splunk", "kql"):
+                    if fmt in ("all", lang):
+                        h[lang] = q.get(lang)
+                        if not q.get(lang) and (q.get("notes") or {}).get(lang):
+                            h[f"{lang}_note"] = "this rule did not convert to " + lang.upper()
+                hunts.append(h)
+            elif b.get("type") == "ioc_table":
+                iocs.append({**base, "caption": b.get("caption"), "columns": b.get("columns"),
+                             "rows": b.get("rows")})
+    out = {"date": doc.get("date"), "hunts": hunts, "iocs": iocs, "attribution": attribution(doc)}
+    if not hunts and not iocs:
+        out["note"] = "no hunts or indicators in " + (f"item {its[0].get('id')}" if item else "this issue")
+    else:
+        out["note"] = "Published as written in the issue; test each rule against your own logs before deploying it."
+    return out
+
+
+def day(ts: str | None) -> str:
+    return (ts or "")[:10]
+
+
+def changes_since(fetch: Fetch, since: str) -> dict:
+    """What a reader who last looked on `since` hasn't seen: issues published after it, corrections
+    dated after it, and judgments issued, resolved or revisited after it."""
+    if not DATE_RE.match(since or ""):
+        raise ValueError("since must be YYYY-MM-DD: the date you last read")
+    new, corrections, scanned, lic = [], [], 0, None
+    for entry in issues(fetch)[:scan_limit()]:
+        doc = fetch(f"{entry['date']}.json")
+        lic = lic or doc
+        scanned += 1
+        if doc.get("date", "") > since:
+            new.append({"date": doc.get("date"), "url": doc.get("url"), "bluf": doc.get("bluf"),
+                        "items": [item_summary(doc, it) for it in doc.get("items", [])]})
+        corrections += [{"issue": doc.get("date"), "url": doc.get("url"), **c}
+                        for c in doc.get("corrections") or [] if c.get("date", "") > since]
+    log = fetch("judgments.json").get("judgments", [])
+    brief = lambda j: {k: j[k] for k in ("id", "kind", "text") if j.get(k)}  # noqa: E731
+    resolved = [{**brief(j), "outcome": j["outcome"], "on": day(j.get("resolved_at")),
+                 "note": j.get("resolution_note")}
+                for j in log if j.get("outcome") and day(j.get("resolved_at")) > since]
+    revisited = [{**brief(j), "outcome": r.get("outcome"), "on": day(r.get("at")), "note": r.get("note")}
+                 for j in log for r in j.get("revisits") or [] if day(r.get("at")) > since]
+    return {"since": since, "new_issues": sorted(new, key=lambda x: x["date"]),
+            "corrections": sorted(corrections, key=lambda c: c.get("date", "")),
+            "judgments_issued": [brief(j) for j in log if j.get("issued", "") > since],
+            "judgments_resolved": resolved, "judgments_revisited": revisited,
+            "issues_scanned": scanned,
+            "note": f"Corrections are read from the last {scanned} issue(s).",
+            "attribution": attribution(lic or {})}
+
+
+def iso_week(week: str) -> tuple[str, str, str]:
+    """'2026-W50', a date inside the week, or 'latest' -> (label, monday, sunday)."""
+    m = re.match(r"^(\d{4})-W(\d{2})$", week)
+    if m:
+        try:
+            mon = Date.fromisocalendar(int(m[1]), int(m[2]), 1)
+        except ValueError:
+            raise ValueError(f"no such week {week!r}") from None
+    elif DATE_RE.match(week):
+        try:
+            d = Date.fromisoformat(week)
+        except ValueError:
+            raise ValueError(f"no such date {week!r}") from None
+        mon = d - timedelta(days=d.weekday())
+    else:
+        raise ValueError("week is 'latest', an ISO week like 2026-W50, or a date in the week")
+    y, w, _ = mon.isocalendar()
+    return f"{y}-W{w:02d}", mon.isoformat(), (mon + timedelta(days=6)).isoformat()
+
+
+def weekly_brief(fetch: Fetch, week: str = "latest") -> dict:
+    """The executive view of every issue in one ISO week (Monday to Sunday), with the week's high and
+    critical items and its judgments. Each part is quoted from the issues; nothing is summarized."""
+    idx = issues(fetch)
+    if week == "latest":
+        if not idx:
+            raise NotFound("no issues published yet")
+        week = idx[0]["date"]
+    label, start, end = iso_week(week)
+    days = sorted(e["date"] for e in idx if start <= e.get("date", "") <= end)
+    if not days:
+        raise NotFound(f"no INTSUM issues in {label} ({start} to {end})")
+    out_issues, top, counts = [], [], {}
+    for d in days:
+        doc = fetch(f"{d}.json")
+        ex = (doc.get("audiences") or {}).get("executive")
+        titles = {it.get("id"): it.get("title") for it in doc.get("items", [])}
+        out_issues.append({"date": d, "url": doc.get("url"), "bluf": doc.get("bluf"),
+                           "executive": {"lede": ex.get("lede"),
+                                         "actions": [{"item": a.get("item"), "title": titles.get(a.get("item")),
+                                                      "text": a.get("text"), "url": item_url(doc, a.get("item", ""))}
+                                                     for a in ex.get("actions", [])]} if ex else None})
+        for it in doc.get("items", []):
+            sev = it.get("severity") or "UNRATED"
+            counts[sev] = counts.get(sev, 0) + 1
+            if sev in ("CRITICAL", "HIGH"):
+                top.append({"date": d, **item_summary(doc, it)})
+    top.sort(key=lambda i: (SEV_RANK.get(i.get("severity"), 9), i["date"]))
+    log = fetch("judgments.json").get("judgments", [])
+    inweek = lambda s: start <= s <= end  # noqa: E731
+    return {"week": label, "from": start, "to": end, "issues": out_issues,
+            "items_by_severity": counts, "high_and_critical": top,
+            "judgments_issued": [{k: j[k] for k in ("id", "kind", "text") if j.get(k)}
+                                 for j in log if inweek(j.get("issued", ""))],
+            "judgments_resolved": [{"id": j.get("id"), "text": j.get("text"), "outcome": j.get("outcome"),
+                                    "on": day(j.get("resolved_at"))}
+                                   for j in log if j.get("outcome") and inweek(day(j.get("resolved_at")))],
+            "attribution": attribution(fetch(f"{days[-1]}.json"))}
 
 
 def get_tracker(fetch: Fetch, slug: str) -> dict:

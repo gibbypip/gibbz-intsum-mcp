@@ -7,7 +7,10 @@ An MCP server for [gib.bz INTSUM](https://gib.bz/intsum), a daily open-source cy
 | Tool | What it returns |
 |---|---|
 | `latest(audience?)` | Today's bottom line and items, with severity and first action. Give `smb`, `msp`, `enterprise` or `executive` for that audience's lede and actions. |
-| `get_issue(date, include_hunts?)` | One issue in full: every block, audience views, tear line, the headlines the desks noted but didn't write up, sources and judgments. `include_hunts=false` drops the Sigma rules and SPL/KQL queries. |
+| `get_issue(date, include_hunts?, item?)` | One issue in full: every block, audience views, tear line, the headlines the desks noted but didn't write up, sources and judgments. `include_hunts=false` drops the Sigma rules and SPL/KQL queries. Give `item` (`20261210-01`, or just `1`) for one item with only the sources it cites and its judgments, a tenth of the size. |
+| `get_hunts(date?, item?, format?)` | Detection content: each hunt's hypothesis, what to look for, data sources and ATT&CK techniques, with its Sigma rule, Splunk SPL and Microsoft KQL, plus the indicator tables. `format` is `all`, `sigma`, `splunk` or `kql`. |
+| `changes_since(since)` | What's new after the date you last read: issues, corrections to earlier issues, and judgments issued, resolved or revisited. |
+| `weekly_brief(week?)` | One week, Monday to Sunday: each issue's bottom line with the executive lede and actions, the high and critical items, counts by severity, and judgments. `week` is `latest`, `2026-W50` or any date in the week. |
 | `search(query, desk?, since?, limit?)` | Items and noted headlines in recent issues that contain every word of the query. |
 | `list_judgments(status?, tracker?, kind?)` | Forecasts and assessments from the scorecard log, with their current status. |
 | `get_scorecard()` | Resolution counts, calibration bands and Brier score. |
@@ -38,7 +41,7 @@ Any client that takes a JSON config:
 |---|---|---|
 | `GIBBZ_INTSUM_URL` | `https://gib.bz/intsum` | API base |
 | `GIBBZ_INTSUM_TTL` | `300` | seconds each response is cached |
-| `GIBBZ_INTSUM_SCAN` | `30` | how many recent issues `search`, `get_tracker`, `affected_by`, `patch_queue` and `check_cve` read |
+| `GIBBZ_INTSUM_SCAN` | `30` | how many recent issues the tools that look across issues read |
 
 Responses are cached for five minutes, and the server never fetches more than it needs to answer the call.
 

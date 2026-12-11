@@ -1,4 +1,4 @@
-"""stdio MCP server exposing the gib.bz INTSUM JSON API as nine read-only tools.
+"""stdio MCP server exposing the gib.bz INTSUM JSON API as twelve read-only tools.
 
 Runs on the MCP Python SDK 2.x (MCPServer) or 1.x (FastMCP).
 Environment:
@@ -55,8 +55,12 @@ def latest(audience: Optional[str] = None) -> dict:
 
 @mcp.tool(description="One INTSUM issue in full, by date (YYYY-MM-DD) or 'latest': items with every "
                       "block, audience views, tear line, also-noted headlines, sources and judgments. "
+                      "Give item (an id like 20261210-01, or its number like 1) for just that item with the "
+                      "sources it cites and its judgments, which is far smaller than a whole issue. "
                       "include_hunts=false drops the Sigma rules and SPL/KQL queries to save space.")
-def get_issue(date: str = "latest", include_hunts: bool = True) -> dict:
+def get_issue(date: str = "latest", include_hunts: bool = True, item: Optional[str] = None) -> dict:
+    if item:
+        return _call(api.get_item, date, item, include_hunts)
     return _call(api.get_issue, date, include_hunts)
 
 
@@ -114,6 +118,28 @@ def patch_queue(since: Optional[str] = None, products: Optional[list[str]] = Non
                       "links, and also-noted headlines that name it.")
 def check_cve(cve: str) -> dict:
     return _call(api.check_cve, cve)
+
+
+@mcp.tool(description="Detection content from an INTSUM issue (date or 'latest'), optionally one item: each "
+                      "hunt's hypothesis, what to look for, data sources and ATT&CK techniques, with its Sigma "
+                      "rule and Splunk SPL and Microsoft KQL queries, plus the issue's indicator (IOC) tables. "
+                      "format is all, sigma, splunk or kql.")
+def get_hunts(date: str = "latest", item: Optional[str] = None, format: str = "all") -> dict:
+    return _call(api.get_hunts, date, item, format)
+
+
+@mcp.tool(description="What changed after a date you last read (YYYY-MM-DD): issues published since, "
+                      "corrections made to earlier issues, and judgments issued, resolved or revisited.")
+def changes_since(since: str) -> dict:
+    return _call(api.changes_since, since)
+
+
+@mcp.tool(description="An executive roll-up of one week of INTSUM (Monday to Sunday): each issue's bottom "
+                      "line and executive lede and actions, the week's high and critical items, counts by "
+                      "severity, and judgments issued and resolved. week is 'latest', an ISO week such as "
+                      "2026-W50, or any date in the week. Everything is quoted from the issues.")
+def weekly_brief(week: str = "latest") -> dict:
+    return _call(api.weekly_brief, week)
 
 
 def main() -> None:

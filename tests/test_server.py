@@ -199,6 +199,101 @@ class Queries(unittest.TestCase):
             api.check_cve(self.f, "90001")
 
 
+    def docs_fetch(self):
+        """Editable copies of the fixture issues and judgment log, served like the API."""
+        docs = {d: load(os.path.join(self.dir, f"{d}.json")) for d in self.dates}
+        log = load(os.path.join(self.dir, "judgments.json"))
+        index = load(os.path.join(self.dir, "index.json"))
+        def f(p):
+            if p == "index.json":
+                return index
+            if p == "judgments.json":
+                return log
+            if p[:-5] in docs:
+                return docs[p[:-5]]
+            raise api.NotFound(p)
+        return f, docs, log
+
+    def test_get_item(self):
+        r = api.get_item(self.f, "2026-12-09", "1")
+        self.assertEqual(r["item"]["id"], "20261209-01")
+        self.assertEqual(api.get_item(self.f, "2026-12-09", "20261209-01")["item"], r["item"])
+        ids = {s["id"] for s in r["sources"]}
+        whole = load(os.path.join(self.dir, "2026-12-09.json"))
+        # every cited source and only those: a control source the item never cites stays out
+        text = json.dumps(r["item"])
+        self.assertTrue(ids and all(f"{i}]" in text or f"{i}," in text for i in ids))
+        self.assertLess(len(ids), len(whole["sources"]))
+        self.assertEqual([j["id"] for j in r["judgments"]], ["J-20261209-1"])
+        self.assertLess(len(json.dumps(r)), len(json.dumps(whole)))
+        slim = api.get_item(self.f, "2026-12-09", "1", include_hunts=False)
+        self.assertNotIn('"sigma"', json.dumps(slim["item"]))
+        self.assertIn('"sigma"', text)  # control: the full read keeps the rules
+        with self.assertRaises(api.NotFound):
+            api.get_item(self.f, "2026-12-09", "7")
+
+    def test_get_hunts(self):
+        r = api.get_hunts(self.f, "2026-12-09")
+        self.assertEqual(len(r["hunts"]), 2)
+        self.assertEqual(len(r["iocs"]), 1)
+        self.assertTrue(all(h["sigma"].startswith("title:") for h in r["hunts"]))
+        no_kql = [h for h in r["hunts"] if not h["kql"]]
+        self.assertTrue(no_kql and all("kql_note" in h for h in no_kql))
+        k = api.get_hunts(self.f, "2026-12-09", fmt="kql")
+        self.assertTrue(all("sigma" not in h and "splunk" not in h and "kql" in h for h in k["hunts"]))
+        # control: the item without hunts or indicators says so instead of returning the other item's
+        none = api.get_hunts(self.f, "2026-12-09", item="2")
+        self.assertEqual((none["hunts"], none["iocs"]), ([], []))
+        self.assertIn("20261209-02", none["note"])
+        with self.assertRaises(ValueError):
+            api.get_hunts(self.f, "2026-12-09", fmt="yara")
+
+    def test_changes_since(self):
+        f, docs, log = self.docs_fetch()
+        r = api.changes_since(f, "2026-12-07")
+        self.assertEqual([i["date"] for i in r["new_issues"]], ["2026-12-08", "2026-12-09"])  # after, not on
+        self.assertEqual({j["id"] for j in r["judgments_issued"]}, {"J-20261208-1", "J-20261208-2",
+                                                                    "J-20261209-1", "J-20261209-2"})
+        self.assertEqual((r["corrections"], r["judgments_resolved"]), ([], []))
+        # a correction to an old issue and a resolution, each dated after `since`, show up;
+        # the controls dated on or before it don't
+        docs["2026-11-20"]["corrections"] = [{"date": "2026-12-08", "text": "Fixed the fixed version."},
+                                             {"date": "2026-12-07", "text": "Old news."}]
+        fc = next(j for j in log["judgments"] if j["kind"] == "forecast")
+        fc.update({"outcome": "true", "resolved_at": "2026-12-09T10:00:00Z", "resolution_note": "KEV updated"})
+        other = next(j for j in log["judgments"] if j["kind"] == "forecast" and j is not fc)
+        other.update({"outcome": "false", "resolved_at": "2026-12-06T10:00:00Z"})
+        r = api.changes_since(f, "2026-12-07")
+        self.assertEqual([(c["issue"], c["text"]) for c in r["corrections"]], [("2026-11-20", "Fixed the fixed version.")])
+        self.assertEqual([(j["id"], j["outcome"], j["on"]) for j in r["judgments_resolved"]],
+                         [(fc["id"], "true", "2026-12-09")])
+        self.assertEqual(api.changes_since(f, "2026-12-09")["new_issues"], [])
+        with self.assertRaises(ValueError):
+            api.changes_since(f, "yesterday")
+
+    def test_weekly_brief(self):
+        r = api.weekly_brief(self.f, "2026-W50")
+        self.assertEqual((r["from"], r["to"]), ("2026-12-07", "2026-12-13"))
+        self.assertEqual([i["date"] for i in r["issues"]], ["2026-12-07", "2026-12-08", "2026-12-09"])
+        self.assertEqual(r["items_by_severity"], {"LOW": 4, "HIGH": 1, "CRITICAL": 1})
+        self.assertEqual([(i["severity"], i["date"]) for i in r["high_and_critical"]],
+                         [("CRITICAL", "2026-12-09"), ("HIGH", "2026-12-08")])
+        doc = load(os.path.join(self.dir, "2026-12-09.json"))
+        ex = r["issues"][-1]["executive"]
+        self.assertEqual(ex["lede"], doc["audiences"]["executive"]["lede"])  # quoted, not rewritten
+        self.assertEqual(len(r["judgments_issued"]), 6)
+        # a date inside the week and 'latest' name the same week; the week before is different
+        self.assertEqual(api.weekly_brief(self.f, "2026-12-10")["week"], "2026-W50")
+        self.assertEqual(api.weekly_brief(self.f)["week"], "2026-W50")
+        prev = api.weekly_brief(self.f, "2026-W49")
+        self.assertEqual([i["date"] for i in prev["issues"]], ["2026-12-01", "2026-12-03"])
+        with self.assertRaises(api.NotFound):
+            api.weekly_brief(self.f, "2026-W40")
+        for bad in ("2026-W60", "2026-02-30", "last week"):
+            with self.assertRaises(ValueError):
+                api.weekly_brief(self.f, bad)
+
+
 class EndToEnd(unittest.TestCase):
     """The real server over stdio, reading the fixture folder over HTTP."""
 
@@ -226,7 +321,8 @@ class EndToEnd(unittest.TestCase):
                     res = await s.call_tool("latest", {})
                     bad = await s.call_tool("get_issue", {"date": "1999-01-01"})
                     aff = await s.call_tool("affected_by", {"products": ["Contoso Gateway"]})
-                    return names, res, bad, aff
+                    one = await s.call_tool("get_issue", {"date": "latest", "item": "1"})
+                    return names, res, bad, aff, one
 
         def payload(res):
             sc = getattr(res, "structuredContent", None) or getattr(res, "structured_content", None)
@@ -235,12 +331,14 @@ class EndToEnd(unittest.TestCase):
             return json.loads(res.content[0].text)
 
         try:
-            names, res, bad, aff = asyncio.run(run())
+            names, res, bad, aff, one = asyncio.run(run())
         finally:
             httpd.shutdown()
             shutil.rmtree(d, ignore_errors=True)
-        self.assertEqual(names, ["affected_by", "check_cve", "get_issue", "get_scorecard", "get_tracker",
-                                 "latest", "list_judgments", "patch_queue", "search"])
+        self.assertEqual(names, ["affected_by", "changes_since", "check_cve", "get_hunts", "get_issue",
+                                 "get_scorecard", "get_tracker", "latest", "list_judgments", "patch_queue",
+                                 "search", "weekly_brief"])
+        self.assertEqual(payload(one)["item"]["id"], f"{dates[-1].replace('-', '')}-01")
         self.assertEqual(len(payload(aff)["affected"]), len(dates))  # a list argument survives the wire
         self.assertEqual(payload(res)["date"], dates[-1])
         self.assertEqual(payload(bad)["error"], "not_found")  # control: an issue that doesn't exist

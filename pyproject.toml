@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gibbz-intsum-mcp"
-version = "0.2.0"
+version = "0.3.0"
 description = "MCP server for gib.bz INTSUM, a daily open-source cyber intelligence summary"
 readme = "README.md"
 license = "MIT"
