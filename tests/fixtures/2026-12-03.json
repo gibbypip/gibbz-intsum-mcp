@@ -1,0 +1,357 @@
+{
+  "product": "INTSUM",
+  "publisher": "gib.bz",
+  "license": {
+    "name": "CC BY 4.0",
+    "url": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "url": "https://gib.bz/intsum/2026-12-03",
+  "published_at": "2026-12-03T11:30:00Z",
+  "date": "2026-12-03",
+  "tlp": "CLEAR",
+  "bluf": "gib.bz assesses that ransomware operators are likely (55–80%) to exploit CVE-2026-90001 in Contoso Gateway by 25 January 2027. Owners should upgrade to 9.4.2 or later this week.",
+  "source_summary": "This summary rests on one vendor advisory (A2), one government catalog entry (A2) and two editions of a national strategy used only as evidence of stated positions (A2) [S1, S2, S3, S4]. The main gap is who is exploiting CVE-2026-90001.",
+  "items": [
+    {
+      "id": "20261203-01",
+      "desk": "exploitation",
+      "severity": "CRITICAL",
+      "title": "Contoso Gateway authentication bypass exploited",
+      "audiences": [
+        "smb",
+        "msp",
+        "enterprise"
+      ],
+      "tracker": "contoso-gateway",
+      "blocks": [
+        {
+          "type": "p",
+          "text": "Contoso reports limited in-the-wild exploitation of an authentication bypass in Contoso Gateway versions 9.1 through 9.4 (CVE-2026-90001) [S1]. The Cybersecurity and Infrastructure Security Agency (CISA) added the flaw to its Known Exploited Vulnerabilities (KEV) catalog on 2 December 2026, with a federal remediation due date of 23 December 2026 [S2]."
+        },
+        {
+          "type": "p",
+          "text": "gib.bz assesses that ransomware operators are likely to exploit CVE-2026-90001 by 25 January 2027, based on the vendor's report of active exploitation and the flaw's KEV listing. The forecast is held at moderate confidence because both inputs come from a single day of reporting."
+        },
+        {
+          "type": "note",
+          "label": "WHAT WOULD CHANGE THIS",
+          "text": "If the KEV entry still shows ransomware use as Unknown on 25 January 2027, this forecast resolves false."
+        },
+        {
+          "type": "hunt",
+          "hypothesis": "An exploited gateway shows the exploit request in its web logs before any follow-on activity [S1].",
+          "look_for": [
+            "POST requests to /api/v1/session/restore from addresses outside the management network [S1].",
+            "The cgwd service starting a shell on the gateway [S1]."
+          ],
+          "data_sources": [
+            "Gateway web access logs",
+            "Gateway process telemetry"
+          ],
+          "techniques": [
+            "T1190"
+          ],
+          "rule": {
+            "title": "Contoso Gateway CVE-2026-90001 exploit request",
+            "description": "POST to the session restore endpoint Contoso names in its advisory.",
+            "logsource": {
+              "category": "webserver"
+            },
+            "detection": {
+              "selection": {
+                "cs-method": "POST",
+                "cs-uri-stem|contains": "/api/v1/session/restore"
+              },
+              "condition": "selection"
+            },
+            "falsepositives": [
+              "Administrators restoring sessions from the management network"
+            ],
+            "level": "high"
+          },
+          "sigma": "title: Contoso Gateway CVE-2026-90001 exploit request\nid: a90f218c-850e-58bd-b3e1-b0459bb291b4\nstatus: experimental\ndescription: POST to the session restore endpoint Contoso names in its advisory.\nreferences:\n- https://gib.bz/intsum/2026-12-03\n- https://psirt.contoso.test/advisories/CSA-2026-0042\nauthor: gib.bz INTSUM\ndate: '2026-12-03'\ntags:\n- attack.t1190\n- tlp.clear\nlogsource:\n  category: webserver\ndetection:\n  selection:\n    cs-method: POST\n    cs-uri-stem|contains: /api/v1/session/restore\n  condition: selection\nfalsepositives:\n- Administrators restoring sessions from the management network\nlevel: high\nlicense: CC-BY-4.0\n",
+          "queries": {
+            "splunk": "\"cs-method\"=\"POST\" \"cs-uri-stem\"=\"*/api/v1/session/restore*\"",
+            "kql": null,
+            "notes": {
+              "kql": "SigmaTransformationError: Unable to determine table name from rule.  The query table is determined in the following order of priority:\n  1) The value provided to processing pipeline's qu"
+            }
+          },
+          "rule_digest": "fe01294d4fad4564"
+        },
+        {
+          "type": "hunt",
+          "hypothesis": "A successful exploit gives the attacker a shell from the gateway service [S1].",
+          "look_for": [
+            "A shell process whose parent is cgwd [S1]."
+          ],
+          "data_sources": [
+            "Linux process creation (auditd or EDR)"
+          ],
+          "techniques": [
+            "T1190",
+            "T1059.004"
+          ],
+          "rule": {
+            "title": "Contoso Gateway service spawning a shell",
+            "description": "The gateway service starting /bin/sh, as Contoso describes on compromised units.",
+            "logsource": {
+              "category": "process_creation",
+              "product": "linux"
+            },
+            "detection": {
+              "selection": {
+                "ParentImage|endswith": "/cgwd",
+                "Image|endswith": "/bin/sh"
+              },
+              "condition": "selection"
+            },
+            "falsepositives": [
+              "Unknown"
+            ],
+            "level": "high"
+          },
+          "sigma": "title: Contoso Gateway service spawning a shell\nid: 3c8c7511-d925-5ac9-a82f-64474c3fd1d0\nstatus: experimental\ndescription: The gateway service starting /bin/sh, as Contoso describes on compromised units.\nreferences:\n- https://gib.bz/intsum/2026-12-03\n- https://psirt.contoso.test/advisories/CSA-2026-0042\nauthor: gib.bz INTSUM\ndate: '2026-12-03'\ntags:\n- attack.t1190\n- attack.t1059.004\n- tlp.clear\nlogsource:\n  category: process_creation\n  product: linux\ndetection:\n  selection:\n    ParentImage|endswith: /cgwd\n    Image|endswith: /bin/sh\n  condition: selection\nfalsepositives:\n- Unknown\nlevel: high\nlicense: CC-BY-4.0\n",
+          "queries": {
+            "splunk": "ParentImage=\"*/cgwd\" Image=\"*/bin/sh\"",
+            "kql": "DeviceProcessEvents\n| where InitiatingProcessFolderPath endswith \"/cgwd\" and FolderPath endswith \"/bin/sh\""
+          },
+          "rule_digest": "b289903301b7c7d3"
+        },
+        {
+          "type": "numbered",
+          "items": [
+            {
+              "lead": "Today.",
+              "text": "Find every Contoso Gateway in the estate and record its version."
+            },
+            {
+              "lead": "This week.",
+              "text": "Upgrade to 9.4.2 or later [S1]."
+            }
+          ]
+        },
+        {
+          "type": "ioc_table",
+          "caption": "Indicators Contoso published for CVE-2026-90001 exploitation [S1]",
+          "columns": [
+            "Type",
+            "Indicator",
+            "Context",
+            "First seen (UTC)"
+          ],
+          "rows": [
+            [
+              "IPv4",
+              "203.0.113.77",
+              "Payload host",
+              "not stated"
+            ],
+            [
+              "Domain",
+              "update.contoso-cdn.test",
+              "Callback domain",
+              "not stated"
+            ],
+            [
+              "SHA-256",
+              "5f2b9c1e5f2b9c1e5f2b9c1e5f2b9c1e5f2b9c1e5f2b9c1e5f2b9c1e5f2b9c1e",
+              "Dropper",
+              "not stated"
+            ]
+          ]
+        }
+      ],
+      "analyst_note": "Check the gateway's own logs before trusting the version banner. The advisory gives no detail on what exploitation leaves behind [S1]."
+    },
+    {
+      "id": "20261203-02",
+      "desk": "geopolitics",
+      "severity": "LOW",
+      "title": "Fixtureland moves information security up its national priorities",
+      "audiences": [
+        "executive"
+      ],
+      "tracker": "fixtureland",
+      "country": "fixtureland",
+      "blocks": [
+        {
+          "type": "p",
+          "text": "Fixtureland's 2026 National Security Strategy lists information security as the third of nine national priorities [S3]. The 2021 edition listed it fifth [S4]. The 2026 text does not mention international cooperation on cybercrime [S3]; the 2021 edition said Fixtureland supports it [S4]."
+        },
+        {
+          "type": "p",
+          "text": "gib.bz assesses with low confidence that Fixtureland's leadership now ranks information security above most other national priorities, based only on the changed ordering and the dropped cooperation language."
+        },
+        {
+          "type": "note",
+          "label": "ALTERNATIVES",
+          "text": "Two other readings fit the text. The reordering reflects an editorial restructure with no change in priority, or it reflects a bureaucratic win by the security services rather than a leadership decision. New spending or a new security agency would favor the leadership reading."
+        },
+        {
+          "type": "note",
+          "label": "WHAT WOULD CHANGE THIS",
+          "text": "A budget or an organizational change that contradicts the new ordering would weaken this judgment."
+        }
+      ],
+      "analyst_note": "Strategy documents are written for several audiences at once, so I read an ordering change as a signal to watch, not a conclusion."
+    }
+  ],
+  "audiences": {
+    "smb": {
+      "lede": "Contoso Gateway owners should upgrade to version 9.4.2 or later this week [S1].",
+      "actions": [
+        {
+          "item": "20261203-01",
+          "text": "Upgrade Contoso Gateway to 9.4.2 or later [S1]."
+        }
+      ]
+    },
+    "msp": {
+      "lede": "Every client running Contoso Gateway needs the upgrade to 9.4.2 or later [S1].",
+      "actions": [
+        {
+          "item": "20261203-01",
+          "text": "Inventory Contoso Gateway versions across all tenants, then schedule upgrades to 9.4.2 or later [S1]."
+        }
+      ]
+    },
+    "enterprise": {
+      "lede": "Treat Contoso Gateway versions 9.1 through 9.4 as exposed until upgraded [S1].",
+      "actions": [
+        {
+          "item": "20261203-01",
+          "text": "Review gateway authentication logs for the exposure period before upgrading."
+        }
+      ]
+    },
+    "executive": {
+      "lede": "Fixtureland's revised strategy raises the rank of information security [S3, S4].",
+      "actions": [
+        {
+          "item": "20261203-02",
+          "text": "Ask the threat intelligence team whether Fixtureland-linked activity appears in the organization's own reporting."
+        }
+      ]
+    }
+  },
+  "gaps": [
+    "Who is exploiting CVE-2026-90001 and against which sectors."
+  ],
+  "tearline": [
+    "INTSUM for 3 December 2026.",
+    "gib.bz assesses that ransomware operators are likely (55–80%) to exploit CVE-2026-90001 in Contoso Gateway by 25 January 2027. Contoso reports limited in-the-wild exploitation of an authentication bypass in Contoso Gateway versions 9.1 through 9.4 (CVE-2026-90001). Owners should upgrade to 9.4.2 or later this week.",
+    "In geopolitics, Fixtureland's 2026 National Security Strategy lists information security as the third of nine national priorities. gib.bz assesses with low confidence that Fixtureland's leadership now ranks information security above most other national priorities."
+  ],
+  "noted": [
+    {
+      "desk": "exploitation",
+      "title": "Contoso releases Gateway 9.5 with new logging options",
+      "url": "https://psirt.contoso.test/blog/gateway-9-5",
+      "publisher": "Contoso",
+      "published": "2026-12-03",
+      "reason": "patch release, no item today"
+    },
+    {
+      "desk": "exploitation",
+      "title": "Researchers question Contoso's CVE-2026-90001 timeline",
+      "url": "https://news.fixture.test/contoso-timeline",
+      "publisher": "Fixture News",
+      "published": "2026-12-03",
+      "reason": "covered in 20261203-01"
+    },
+    {
+      "desk": "exploitation",
+      "title": "Vulnérabilité dans Contoso Gateway (09 décembre 2026)",
+      "url": "https://cert.fixtureland.test/avis/2026-118",
+      "publisher": "CERT-Fixtureland",
+      "published": "2026-12-03",
+      "reason": "covered in 20261203-01",
+      "title_en": "Vulnerability in Contoso Gateway (3 December 2026)"
+    },
+    {
+      "desk": "geopolitics",
+      "title": "Fixtureland ministry opens consultation on data rules",
+      "url": "https://gov.fixtureland.test/consultation",
+      "publisher": "Fixtureland Ministry",
+      "published": "2026-12-02",
+      "reason": "lower priority today"
+    }
+  ],
+  "sources": [
+    {
+      "id": "S1",
+      "title": "Contoso Security Advisory CSA-2026-0042",
+      "publisher": "Contoso",
+      "url": "https://psirt.contoso.test/advisories/CSA-2026-0042",
+      "date": "2026-12-02",
+      "accessed": "2026-12-03",
+      "admiralty": "A2",
+      "origin": "Contoso",
+      "role": "reporting",
+      "sha256": "c6dd42c8b54b2bc32f2b86179398ad703b0008eea3c3912820d60beb5609db20"
+    },
+    {
+      "id": "S2",
+      "title": "Known Exploited Vulnerabilities catalog: CVE-2026-90001",
+      "publisher": "CISA",
+      "url": "https://kev.fixture.test/CVE-2026-90001",
+      "date": "2026-12-02",
+      "accessed": "2026-12-03",
+      "admiralty": "A2",
+      "origin": "CISA",
+      "role": "reporting",
+      "sha256": "29d354e4edc4d4be37c8a34d13000c6090ebcdb98d7b2e7b361b5686d3d40c09"
+    },
+    {
+      "id": "S3",
+      "title": "National Security Strategy of Fixtureland (2026)",
+      "publisher": "Government of Fixtureland",
+      "url": "https://gov.fixtureland.test/strategy-2026",
+      "date": "2026-11-25",
+      "accessed": "2026-12-03",
+      "admiralty": "A2",
+      "origin": "Government of Fixtureland",
+      "role": "stated-position",
+      "sha256": "d9a33d619964a7d7ac42bb9c6b3adecff98ea2e1b57d2b3ae5cff7973fadf09c"
+    },
+    {
+      "id": "S4",
+      "title": "National Security Strategy of Fixtureland (2021)",
+      "publisher": "Government of Fixtureland",
+      "url": "https://gov.fixtureland.test/strategy-2021",
+      "date": "2021-06-26",
+      "accessed": "2026-12-03",
+      "admiralty": "A2",
+      "origin": "Government of Fixtureland",
+      "role": "stated-position",
+      "sha256": "751ea28c625b6d7c91d2eaa296382946201dc3b064e9dc78dc4b4f21cf0f0479"
+    }
+  ],
+  "judgments": [
+    {
+      "id": "J-20261203-1",
+      "kind": "forecast",
+      "text": "gib.bz assesses that ransomware operators are likely (55–80%) to exploit CVE-2026-90001 in Contoso Gateway by 25 January 2027.",
+      "confidence": "MODERATE",
+      "disconfirm": "the KEV entry still shows ransomware use as Unknown on 25 January 2027",
+      "probability": "55-80",
+      "horizon": "2027-01-25",
+      "resolves": "The CISA KEV entry for CVE-2026-90001 lists known ransomware campaign use as Known on or before 2027-01-25.",
+      "resolution_source": "CISA Known Exploited Vulnerabilities catalog entry for CVE-2026-90001"
+    },
+    {
+      "id": "J-20261203-2",
+      "kind": "assessment",
+      "text": "gib.bz assesses with low confidence that Fixtureland's leadership now ranks information security above most other national priorities, based only on the changed ordering and the dropped cooperation language.",
+      "confidence": "LOW",
+      "disconfirm": "budget or an organizational change that contradicts the new ordering",
+      "revisit": "2027-02-23"
+    }
+  ],
+  "audio": {
+    "file": "2026-12-03-edf60f0dd263.mp3",
+    "characters": 612,
+    "voice": "synthetic"
+  }
+}

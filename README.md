@@ -1,0 +1,42 @@
+# gibbz-intsum-mcp
+
+An MCP server for [gib.bz INTSUM](https://gib.bz/intsum), a daily open-source cyber intelligence summary. It reads the public JSON API and nothing else, so it can only tell you what the published issue says.
+
+## Tools
+
+| Tool | What it returns |
+|---|---|
+| `latest(audience?)` | Today's bottom line and items, with severity and first action. Give `smb`, `msp`, `enterprise` or `executive` for that audience's lede and actions. |
+| `get_issue(date, include_hunts?)` | One issue in full: every block, audience views, tear line, the headlines the desks noted but didn't write up, sources and judgments. `include_hunts=false` drops the Sigma rules and SPL/KQL queries. |
+| `search(query, desk?, since?, limit?)` | Items and noted headlines in recent issues that contain every word of the query. |
+| `list_judgments(status?, tracker?, kind?)` | Forecasts and assessments from the scorecard log, with their current status. |
+| `get_scorecard()` | Resolution counts, calibration bands and Brier score. |
+| `get_tracker(slug)` | Every item and judgment about one tracked topic, such as `nemesiis`. |
+
+## Install
+
+Claude Code:
+
+```
+claude mcp add gibbz-intsum -- uvx gibbz-intsum-mcp
+```
+
+Any client that takes a JSON config:
+
+```json
+{ "mcpServers": { "gibbz-intsum": { "command": "uvx", "args": ["gibbz-intsum-mcp"] } } }
+```
+
+## Settings
+
+| Variable | Default | |
+|---|---|---|
+| `GIBBZ_INTSUM_URL` | `https://gib.bz/intsum` | API base |
+| `GIBBZ_INTSUM_TTL` | `300` | seconds each response is cached |
+| `GIBBZ_INTSUM_SCAN` | `30` | how many recent issues `search` and `get_tracker` read |
+
+Responses are cached for five minutes, and the server never fetches more than it needs to answer the call.
+
+## License
+
+The code is MIT. INTSUM content is [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and TLP:CLEAR. If you pass it on, credit "gib.bz INTSUM" and link the issue. Every tool result includes that attribution.
