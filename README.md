@@ -7,7 +7,7 @@ An MCP server for [gib.bz INTSUM](https://gib.bz/intsum), a daily open-source cy
 | Tool | What it returns |
 |---|---|
 | `latest(audience?)` | Today's bottom line and items, with severity and first action. Give `smb`, `msp`, `enterprise` or `executive` for that audience's lede and actions. |
-| `get_issue(date, include_hunts?, item?)` | One issue in full: every block, audience views, tear line, the headlines the desks noted but didn't write up, sources and judgments. `include_hunts=false` drops the Sigma rules and SPL/KQL queries. Give `item` (`20261210-01`, or just `1`) for one item with only the sources it cites and its judgments, a tenth of the size. |
+| `get_issue(date, include_hunts?, item?)` | One issue in full: every block, audience views, tear line, the headlines the desks noted but didn't write up, sources and judgments. Hunts keep their hypothesis and what to look for; the rule bodies come from `get_hunts`, or pass `include_hunts=true`. Give `item` (`20261210-01`, or just `1`) for one item with only the sources it cites and its judgments. |
 | `get_hunts(date?, item?, format?)` | Detection content: each hunt's hypothesis, what to look for, data sources and ATT&CK techniques, with its Sigma rule, Splunk SPL and Microsoft KQL, plus the indicator tables. `format` is `all`, `sigma`, `splunk` or `kql`. |
 | `changes_since(since)` | What's new after the date you last read: issues, corrections to earlier issues, and judgments issued, resolved or revisited. |
 | `weekly_brief(week?)` | One week, Monday to Sunday: each issue's bottom line with the executive lede and actions, the high and critical items, counts by severity, and judgments. `week` is `latest`, `2026-W50` or any date in the week. |
@@ -43,7 +43,7 @@ Any client that takes a JSON config:
 | `GIBBZ_INTSUM_TTL` | `300` | seconds each response is cached |
 | `GIBBZ_INTSUM_SCAN` | `30` | how many recent issues the tools that look across issues read |
 
-Responses are cached for five minutes and downloaded compressed. Tools that read across issues fetch them six at a time, so a search that finds its answer early reads at most one batch more than it needed.
+Responses are cached for five minutes and downloaded compressed. After that the server asks gib.bz whether a file changed, and downloads it only if it did. Tools that read across issues fetch them six at a time, so a search that finds its answer early reads at most one batch more than it needed.
 
 ## License
 

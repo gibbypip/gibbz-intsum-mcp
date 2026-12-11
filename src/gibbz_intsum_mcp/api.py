@@ -38,6 +38,7 @@ class NotFound(Exception):
 
 class HttpFetch:
     """GET <base>/<path> as JSON (gzip when the server offers it), cached in memory for `ttl` seconds.
+    After that, a cached response is revalidated with its ETag: a 304 keeps it without a download.
     The lock guards only the cache, so `many` can fetch several issues at once."""
     WORKERS = 6
 
@@ -45,42 +46,59 @@ class HttpFetch:
         self.base = (base or os.environ.get("GIBBZ_INTSUM_URL") or DEFAULT_BASE).rstrip("/")
         self.ttl = float(os.environ.get("GIBBZ_INTSUM_TTL", 300) if ttl is None else ttl)
         self.timeout = timeout
-        self._cache: dict[str, tuple[float, dict]] = {}
+        self._cache: dict[str, tuple[float, dict, str | None]] = {}  # path -> (fetched, data, etag)
         self._lock = threading.Lock()
+        self.stats = {"downloads": 0, "not_modified": 0}
+
+    def fresh(self, path: str) -> bool:
+        hit = self._cache.get(path)
+        return bool(hit) and time.monotonic() - hit[0] < self.ttl
 
     def __call__(self, path: str) -> dict:
         with self._lock:
             hit = self._cache.get(path)
             if hit and time.monotonic() - hit[0] < self.ttl:
                 return hit[1]
-        req = urllib.request.Request(f"{self.base}/{path}",
-                                     headers={"User-Agent": USER_AGENT, "Accept": "application/json",
-                                              "Accept-Encoding": "gzip"})
+        headers = {"User-Agent": USER_AGENT, "Accept": "application/json", "Accept-Encoding": "gzip"}
+        if hit and hit[2]:
+            headers["If-None-Match"] = hit[2]
+        req = urllib.request.Request(f"{self.base}/{path}", headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
                 body = r.read()
+                etag = r.headers.get("ETag")
                 if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
                     body = gzip.decompress(body)
         except urllib.error.HTTPError as e:
+            if e.code == 304 and hit:
+                with self._lock:
+                    self._cache[path] = (time.monotonic(), hit[1], hit[2])
+                    self.stats["not_modified"] += 1
+                return hit[1]
             if e.code == 404:
                 raise NotFound(path) from None
             raise
         data = json.loads(body.decode("utf-8"))
         with self._lock:
-            self._cache[path] = (time.monotonic(), data)
+            self._cache[path] = (time.monotonic(), data, etag)
+            self.stats["downloads"] += 1
         return data
 
-    def many(self, paths: list[str]) -> None:
-        """Warm the cache for several paths at once. Errors surface on the later single fetch."""
-        todo = [p for p in paths if p not in self._cache]
+    def many(self, paths: list[str]) -> dict:
+        """Fetch several stale paths at once; returns {path: data} for those it got. The caller uses
+        these directly, so even with ttl=0 nothing is downloaded twice. Errors surface on the
+        caller's own fetch of a path missing from the result."""
+        todo = [p for p in paths if not self.fresh(p)]
         if len(todo) < 2:
-            return
+            return {}
+        got = {}
         with ThreadPoolExecutor(max_workers=min(self.WORKERS, len(todo))) as pool:
-            for fut in [pool.submit(self, p) for p in todo]:
+            for p, fut in [(p, pool.submit(self, p)) for p in todo]:
                 try:
-                    fut.result()
+                    got[p] = fut.result()
                 except Exception:  # noqa: BLE001 - reported by the caller's own fetch
                     pass
+        return got
 
 
 def file_fetch(root: str) -> Fetch:
@@ -214,11 +232,10 @@ def latest(fetch: Fetch, audience: str | None = None) -> dict:
     return out
 
 
-def get_issue(fetch: Fetch, date: str, include_hunts: bool = True) -> dict:
+def get_issue(fetch: Fetch, date: str, include_hunts: bool = False) -> dict:
     doc = json.loads(json.dumps(issue(fetch, date)))  # a copy, so trimming never touches the cache
-    if not include_hunts:
-        for it in doc.get("items", []):
-            trim_hunts(it.get("blocks", []))
+    if not include_hunts and sum(trim_hunts(it.get("blocks", [])) for it in doc.get("items", [])):
+        doc["hunts_note"] = HUNTS_NOTE
     doc["attribution"] = attribution(doc)
     return doc
 
@@ -343,10 +360,9 @@ def scan(fetch: Fetch, since: str | None):
              if not since or e.get("date", "") >= since]
     step = getattr(fetch, "WORKERS", 1)
     for i in range(0, len(paths), step):
-        if hasattr(fetch, "many"):
-            fetch.many(paths[i:i + step])
+        got = fetch.many(paths[i:i + step]) if hasattr(fetch, "many") else {}
         for p in paths[i:i + step]:
-            yield fetch(p)
+            yield got[p] if p in got else fetch(p)
 
 
 def affected_row(doc: dict, it: dict, e: dict) -> dict:
@@ -462,19 +478,27 @@ def cited(node: Any) -> list[str]:
     return list(dict.fromkeys(ids))
 
 
-def trim_hunts(blocks: list[dict]) -> None:
+HUNT_RULE_KEYS = ("rule", "sigma", "queries", "rule_digest")  # the detection in four forms
+HUNTS_NOTE = "Hunt rules (Sigma, SPL, KQL) left out to save space: call get_hunts for them."
+
+
+def trim_hunts(blocks: list[dict]) -> int:
+    """Keep each hunt's hypothesis, look-fors, data sources and techniques; drop the rule bodies.
+    Returns how many hunts were trimmed."""
+    n = 0
     for b in blocks:
         if b.get("type") == "hunt":
-            b.pop("sigma", None)
-            b.pop("queries", None)
+            n += any(k in b for k in HUNT_RULE_KEYS)
+            for k in HUNT_RULE_KEYS:
+                b.pop(k, None)
+    return n
 
 
-def get_item(fetch: Fetch, date: str, item: str, include_hunts: bool = True) -> dict:
+def get_item(fetch: Fetch, date: str, item: str, include_hunts: bool = False) -> dict:
     """One item with only the sources it cites and the judgments it carries."""
     doc = issue(fetch, date)
     it = json.loads(json.dumps(find_item(doc, item)))
-    if not include_hunts:
-        trim_hunts(it.get("blocks", []))
+    trimmed = 0 if include_hunts else trim_hunts(it.get("blocks", []))
     ids = cited([it.get("blocks", []), it.get("analyst_note") or ""])
     log = fetch("judgments.json").get("judgments", [])
     out = {"date": doc.get("date"), "url": item_url(doc, it.get("id", "")), "item": it,
@@ -486,6 +510,8 @@ def get_item(fetch: Fetch, date: str, item: str, include_hunts: bool = True) -> 
            "attribution": attribution(doc)}
     if doc.get("corrections"):
         out["corrections"] = doc["corrections"]
+    if trimmed:
+        out["hunts_note"] = HUNTS_NOTE
     return out
 
 
@@ -590,10 +616,10 @@ def weekly_brief(fetch: Fetch, week: str = "latest") -> dict:
     if not days:
         raise NotFound(f"no INTSUM issues in {label} ({start} to {end})")
     out_issues, top, counts = [], [], {}
-    if hasattr(fetch, "many"):
-        fetch.many([f"{d}.json" for d in days])
+    got = fetch.many([f"{d}.json" for d in days]) if hasattr(fetch, "many") else {}
+    docs = {d: got.get(f"{d}.json") or fetch(f"{d}.json") for d in days}
     for d in days:
-        doc = fetch(f"{d}.json")
+        doc = docs[d]
         ex = (doc.get("audiences") or {}).get("executive")
         titles = {it.get("id"): it.get("title") for it in doc.get("items", [])}
         out_issues.append({"date": d, "url": doc.get("url"), "bluf": doc.get("bluf"),
@@ -616,7 +642,7 @@ def weekly_brief(fetch: Fetch, week: str = "latest") -> dict:
             "judgments_resolved": [{"id": j.get("id"), "text": j.get("text"), "outcome": j.get("outcome"),
                                     "on": day(j.get("resolved_at"))}
                                    for j in log if j.get("outcome") and inweek(day(j.get("resolved_at")))],
-            "attribution": attribution(fetch(f"{days[-1]}.json"))}
+            "attribution": attribution(docs[days[-1]])}
 
 
 def get_tracker(fetch: Fetch, slug: str) -> dict:

@@ -88,8 +88,9 @@ def latest(audience: Optional[str] = None) -> dict:
                       "block, audience views, tear line, also-noted headlines, sources and judgments. "
                       "Give item (an id like 20261210-01, or its number like 1) for just that item with the "
                       "sources it cites and its judgments, which is far smaller than a whole issue. "
-                      "include_hunts=false drops the Sigma rules and SPL/KQL queries to save space.")
-def get_issue(date: str = "latest", include_hunts: bool = True, item: Optional[str] = None) -> dict:
+                      "Hunts keep their hypothesis and what to look for; the rule bodies (Sigma, SPL, "
+                      "KQL) come from get_hunts, or set include_hunts=true to have them here.")
+def get_issue(date: str = "latest", include_hunts: bool = False, item: Optional[str] = None) -> dict:
     if item:
         return _call(api.get_item, date, item, include_hunts)
     return _call(api.get_issue, date, include_hunts)

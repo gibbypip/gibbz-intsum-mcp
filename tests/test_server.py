@@ -72,10 +72,16 @@ class Queries(unittest.TestCase):
         cached = {}
         f = lambda p: cached.setdefault(p, self.f(p))  # noqa: E731
         hunts = lambda d: [b for it in d["items"] for b in it["blocks"] if b.get("type") == "hunt"]  # noqa: E731
-        slim = api.get_issue(f, date, include_hunts=False)
-        self.assertTrue(hunts(slim) and all("sigma" not in b for b in hunts(slim)))
-        full = api.get_issue(f, date)  # control: the full read still has the rules
-        self.assertTrue(all("sigma" in b for b in hunts(full)))
+        slim = api.get_issue(f, date)  # the default leaves every form of the rule out
+        self.assertTrue(hunts(slim) and all(not set(api.HUNT_RULE_KEYS) & set(b) for b in hunts(slim)))
+        self.assertTrue(all(b.get("hypothesis") and b.get("look_for") for b in hunts(slim)))  # the prose stays
+        self.assertEqual(slim["hunts_note"], api.HUNTS_NOTE)
+        full = api.get_issue(f, date, include_hunts=True)  # control: asked for, the rules are there
+        self.assertTrue(all("sigma" in b and "rule" in b for b in hunts(full)))
+        self.assertNotIn("hunts_note", full)
+        again = api.get_issue(f, date)  # and trimming one read never trimmed the cached issue
+        self.assertEqual(json.dumps(api.get_issue(f, date, include_hunts=True)), json.dumps(full))
+        self.assertEqual(again["hunts_note"], api.HUNTS_NOTE)
         with self.assertRaises(ValueError):
             api.get_issue(f, "../judgments")
 
@@ -241,9 +247,9 @@ class Queries(unittest.TestCase):
         return f, docs, log
 
     def test_get_item(self):
-        r = api.get_item(self.f, "2026-12-09", "1")
+        r = api.get_item(self.f, "2026-12-09", "1", include_hunts=True)
         self.assertEqual(r["item"]["id"], "20261209-01")
-        self.assertEqual(api.get_item(self.f, "2026-12-09", "20261209-01")["item"], r["item"])
+        self.assertEqual(api.get_item(self.f, "2026-12-09", "20261209-01", include_hunts=True)["item"], r["item"])
         ids = {s["id"] for s in r["sources"]}
         whole = load(os.path.join(self.dir, "2026-12-09.json"))
         # every cited source and only those: a control source the item never cites stays out
@@ -252,8 +258,9 @@ class Queries(unittest.TestCase):
         self.assertLess(len(ids), len(whole["sources"]))
         self.assertEqual([j["id"] for j in r["judgments"]], ["J-20261209-1"])
         self.assertLess(len(json.dumps(r)), len(json.dumps(whole)))
-        slim = api.get_item(self.f, "2026-12-09", "1", include_hunts=False)
+        slim = api.get_item(self.f, "2026-12-09", "1")  # default: rule bodies left out, with a pointer
         self.assertNotIn('"sigma"', json.dumps(slim["item"]))
+        self.assertEqual(slim["hunts_note"], api.HUNTS_NOTE)
         self.assertIn('"sigma"', text)  # control: the full read keeps the rules
         with self.assertRaises(api.NotFound):
             api.get_item(self.f, "2026-12-09", "7")
@@ -325,7 +332,8 @@ class Http(unittest.TestCase):
 
     def setUp(self):
         import gzip, time
-        state = self.state = {"inflight": 0, "peak": 0, "issues": 0, "gzip": 0, "offer_gzip": True}
+        state = self.state = {"inflight": 0, "peak": 0, "issues": 0, "gzip": 0, "offer_gzip": True,
+                              "offer_etag": True, "304": 0, "full": 0}
         lock = threading.Lock()
         dates = [f"2026-11-{d:02d}" for d in range(1, 13)]
         self.dates = dates
@@ -353,7 +361,16 @@ class Http(unittest.TestCase):
                 else:
                     self.send_response(404); self.end_headers(); return
                 body = json.dumps(doc).encode()
+                etag = '"%08x"' % (hash(body) & 0xFFFFFFFF)
+                if state["offer_etag"] and (self.headers.get("If-None-Match") or "").replace("W/", "") == etag:
+                    with lock:
+                        state["304"] += 1
+                    self.send_response(304); self.end_headers(); return
+                with lock:
+                    state["full"] += 1
                 self.send_response(200)
+                if state["offer_etag"]:
+                    self.send_header("ETag", "W/" + etag)  # weak, as nginx sends it after gzip
                 if state["offer_gzip"] and "gzip" in (self.headers.get("Accept-Encoding") or ""):
                     body = gzip.compress(body)
                     self.send_header("Content-Encoding", "gzip")
@@ -377,6 +394,35 @@ class Http(unittest.TestCase):
         self.assertEqual(self.state["issues"], 12)
         self.assertGreater(self.state["peak"], 1)  # issues came down at the same time
         self.assertEqual(self.state["gzip"], 13)   # index and every issue, compressed
+
+    def test_expired_cache_revalidates(self):
+        import time
+        f = api.HttpFetch(self.base, ttl=1)
+        first = api.search(f, "beta")
+        time.sleep(1.1)  # now everything is stale at once
+        self.state["peak"] = 0
+        again = api.search(f, "beta")
+        self.assertEqual(again["results"], first["results"])
+        self.assertEqual(self.state["304"], 13)   # index and all 12 issues: not modified
+        self.assertEqual(self.state["full"], 13)  # only the first search downloaded
+        self.assertEqual(f.stats, {"downloads": 13, "not_modified": 13})
+        self.assertGreater(self.state["peak"], 1)  # stale issues are revalidated in parallel too
+
+    def test_ttl_zero_fetches_each_issue_once_per_call(self):
+        f = api.HttpFetch(self.base, ttl=0)  # caching off: every call goes to the server...
+        api.search(f, "beta")
+        self.assertEqual(self.state["issues"], 12)  # ...but one search reads each issue once
+        api.search(f, "beta")
+        self.assertEqual(self.state["issues"], 24)  # control: the next call does go back to the server
+
+    def test_no_etag_downloads_again(self):  # control: without an ETag there is nothing to revalidate
+        import time
+        self.state["offer_etag"] = False
+        f = api.HttpFetch(self.base, ttl=1)
+        api.search(f, "beta")
+        time.sleep(1.1)
+        api.search(f, "beta")
+        self.assertEqual((self.state["304"], self.state["full"]), (0, 26))
 
     def test_one_worker_is_sequential(self):  # control for the peak above
         class One(api.HttpFetch):
