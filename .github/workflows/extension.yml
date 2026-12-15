@@ -42,5 +42,5 @@ jobs:
             gh release upload "$TAG" dist/*.mcpb --clobber
           else
             gh release create "$TAG" dist/*.mcpb --verify-tag --title "$TAG" \
-              --notes "Claude Code: \`uvx gibbz-intsum-mcp\` (PyPI ${TAG#v}). Claude Desktop: download the .mcpb below, then Settings, Extensions, Advanced settings, Install Extension."
+              --notes "Claude Code: \`claude mcp add gibbz-intsum -- uvx gibbz-intsum-mcp@latest\` (PyPI ${TAG#v}; @latest picks up each new release). Claude Desktop: download the .mcpb below, then Settings, Extensions, Advanced settings, Install Extension; install the newer .mcpb to update."
           fi
