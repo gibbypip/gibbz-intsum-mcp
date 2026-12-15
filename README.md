@@ -30,11 +30,15 @@ Claude Code:
 claude mcp add gibbz-intsum -- uvx gibbz-intsum-mcp
 ```
 
+Claude Desktop: download `gibbz-intsum-<version>.mcpb` from the [latest release](https://github.com/gibbypip/gibbz-intsum-mcp/releases/latest), then in Claude Desktop go to Settings, Extensions, Advanced settings, Install Extension, and pick the file. No config file to edit.
+
 Any client that takes a JSON config:
 
 ```json
 { "mcpServers": { "gibbz-intsum": { "command": "uvx", "args": ["gibbz-intsum-mcp"] } } }
 ```
+
+On Windows a desktop app may not have uv's folder on its PATH. If the server doesn't start, use the full path to `uvx.exe` as the command (`where uvx` in a terminal shows it).
 
 ## Settings
 
