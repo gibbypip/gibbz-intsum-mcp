@@ -46,6 +46,10 @@ Any client that takes a JSON config:
 
 Responses are cached for five minutes and downloaded compressed. After that the server asks gib.bz whether a file changed, and downloads it only if it did. Tools that read across issues fetch them six at a time, so a search that finds its answer early reads at most one batch more than it needed.
 
+## Security
+
+How to report a problem, and what the server can and can't reach: [SECURITY.md](https://github.com/gibbypip/gibbz-intsum-mcp/blob/main/SECURITY.md).
+
 ## License
 
 The code is MIT. INTSUM content is [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and TLP:CLEAR. If you pass it on, credit "gib.bz INTSUM" and link the issue. Every tool result includes that attribution.
