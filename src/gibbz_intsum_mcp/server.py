@@ -1,4 +1,4 @@
-"""stdio MCP server exposing the gib.bz INTSUM JSON API as twelve read-only tools.
+"""stdio MCP server exposing the gib.bz INTSUM JSON API as thirteen read-only tools.
 
 Runs on the MCP Python SDK 2.x (MCPServer) or 1.x (FastMCP).
 Environment:
@@ -123,9 +123,21 @@ def get_scorecard() -> dict:
                       "e.g. 'nemesiis'): its items across recent issues and its judgments. The geopolitics "
                       "desk follows 14 states, each by its slug: " + ", ".join(api.COUNTRIES) + ". A state "
                       "with nothing filed under it returns an empty list with a note, not an error; items on "
-                      "other desks can still mention it, so search too.")
+                      "other desks can still mention it, so search too. For a state's baseline, use "
+                      "country_brief.")
 def get_tracker(slug: str) -> dict:
     return _call(api.get_tracker, slug)
+
+
+@tool("The baseline for one tracked state (slug: " + ", ".join(api.COUNTRIES) + "): how it "
+                      "describes its own priorities and cyber activity in its official documents, the organs "
+                      "that conduct or direct cyber operations with the public names they go by and the basis "
+                      "for each link (1 government action, 2 single-agency statement, 3 vendor report), a watch "
+                      "list, and the archived documents it is written from (issuer, date, SHA-256, link). part "
+                      "is all, sections, organs or documents; all also lists the state's INTSUM items and "
+                      "judgments. Updated by hand, not daily.")
+def country_brief(country: str, part: str = "all") -> dict:
+    return _call(api.country_brief, country, part)
 
 
 PRIVATE = ("Matching runs inside this server on your machine: the product names never leave it "

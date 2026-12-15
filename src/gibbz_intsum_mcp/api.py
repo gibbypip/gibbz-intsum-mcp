@@ -685,12 +685,55 @@ def get_tracker(fetch: Fetch, slug: str) -> dict:
         if not items and not js:
             # Only items filed under the state carry its country; others (an actors item on one of
             # its services, say) can still mention it, so point at search instead of saying "nothing".
-            # The site has no tracking page for a state with nothing filed, so give no link.
-            del out["url"]
+            # The tracking page still exists: it carries the state's baseline (country_brief).
             out["note"] = (f"No items or judgments filed under {COUNTRIES[slug]} in the last {scanned} issue(s). "
                            f"Items on other desks may still mention it: search for \"{COUNTRIES[slug]}\" "
-                           f"or its agencies.")
+                           f"or its agencies. country_brief has the state's baseline.")
         return out
     if not items and not js:
         raise NotFound(f"no items or judgments tracked as {slug!r} in the last {scanned} issue(s)")
+    return out
+
+
+BRIEF_PARTS = ("all", "sections", "organs", "documents")
+
+
+def country_brief(fetch: Fetch, country: str, part: str = "all") -> dict:
+    """A tracked state's baseline: how it describes its own priorities and cyber activity, the
+    organs that conduct operations (each with its attribution basis), and the archived official
+    documents it is written from. part narrows it; 'all' adds the state's INTSUM items and judgments."""
+    check_country(country)
+    if part not in BRIEF_PARTS:
+        raise ValueError(f"part must be one of {', '.join(BRIEF_PARTS)}")
+    try:
+        b = fetch(f"country/{country}.json")
+    except NotFound:
+        raise NotFound(f"no brief published for {COUNTRIES[country]} yet") from None
+    url = b.get("url") or f"https://gib.bz/tracking/{country}"
+    # Document references are page anchors (#doc-<id>); make them links a reader can follow.
+    absolute = lambda s: s.replace("](#doc-", f"]({url}#doc-") if isinstance(s, str) else s  # noqa: E731
+    out = {"country": b.get("name") or COUNTRIES[country], "slug": country, "url": url,
+           "updated": b.get("updated"), "about": b.get("about")}
+    if part in ("all", "sections"):
+        # The site renders the organs list where {{organs}} sits; here it is its own field.
+        out["sections"] = [{"title": s.get("title"),
+                            "markdown": absolute((s.get("markdown") or "").replace("{{organs}}", "(Listed in organs: part='organs'.)"))}
+                           for s in b.get("sections", [])]
+    if part in ("all", "organs"):
+        out["organs"] = [{k: absolute(v) for k, v in o.items()} for o in b.get("organs", [])]
+    if part in ("all", "documents"):
+        out["documents"] = [{**d, "link": f"{url}#doc-{d.get('id')}"} for d in b.get("documents", [])]
+        out["not_archived"] = b.get("missing", [])
+    if part == "all":
+        t = get_tracker(fetch, country)
+        out["items"], out["judgments"] = t["items"], t["judgments"]
+    out["attribution"] = {
+        **attribution({"license": {"name": b.get("license"),
+                                   "url": "https://creativecommons.org/licenses/by/4.0/"
+                                   if b.get("license") == "CC BY 4.0" else None},
+                       "tlp": b.get("tlp")}),
+        "publisher": "gib.bz INTSUM country brief",
+        "note": ("A reference baseline, updated by hand and not gated like a daily issue. Document ids "
+                 "like ru-nss-2015 refer to the documents list; quote the issuer's own copy for anything "
+                 "you pass on.")}
     return out

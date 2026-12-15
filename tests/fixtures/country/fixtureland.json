@@ -1,0 +1,82 @@
+{
+  "product": "gib.bz INTSUM country brief",
+  "slug": "fixtureland",
+  "name": "Fixtureland",
+  "url": "https://gib.bz/tracking/fixtureland",
+  "updated": "2026-12-09",
+  "license": "CC BY 4.0",
+  "tlp": "TLP:CLEAR",
+  "about": "An invented state for tests. Nothing here describes a real country.",
+  "sections": [
+    {
+      "title": "Stated priorities, in the state's own ranking",
+      "markdown": "1. **Harbour security.** The 2025 strategy ranks the harbour first ([fx-nss-2025](#doc-fx-nss-2025) section 2)."
+    },
+    {
+      "title": "Organs that conduct or direct cyber operations",
+      "markdown": "Every link names its basis.\n\n{{organs}}\n\nThese are the anchors."
+    },
+    {
+      "title": "Watch list (indicators and warnings)",
+      "markdown": "- A new harbour authority decree: see [fx-hd-2026](#doc-fx-hd-2026)."
+    }
+  ],
+  "organs": [
+    {
+      "organ": "Directorate of Lighthouses",
+      "names": "Contoso Kraken, FOGHORN",
+      "basis": 1,
+      "basis_label": "government action",
+      "source": "Joint advisory, 3 December 2026: [example.org/advisory](https://example.org/advisory)",
+      "corroboration": "Fabrikam telemetry, 4 December 2026",
+      "politicization": "n/a"
+    },
+    {
+      "organ": "Harbour Signals Office",
+      "names": "Tide Spider",
+      "basis": 3,
+      "basis_label": "vendor report",
+      "source": "Fabrikam, 1 December 2026",
+      "corroboration": "none independent",
+      "politicization": "n/a"
+    }
+  ],
+  "documents": [
+    {
+      "id": "fx-nss-2025",
+      "title": "National Harbour Strategy",
+      "title_original": "Nationale Havenstrategie",
+      "kind": "strategy",
+      "issuer": "Council of Fixtureland",
+      "edition": "2025",
+      "date": "2025-03-01",
+      "lang": "nl",
+      "url": "https://example.org/fx-nss-2025",
+      "supersedes": null,
+      "captured_at": "2026-12-01T10:00:00Z",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+      "quality": "ok"
+    },
+    {
+      "id": "fx-hd-2026",
+      "title": "Harbour Authority Decree",
+      "title_original": "Harbour Authority Decree",
+      "kind": "law",
+      "issuer": "Council of Fixtureland",
+      "edition": "2026",
+      "date": "2026-06-01",
+      "lang": "en",
+      "url": "https://example.org/fx-hd-2026",
+      "supersedes": null,
+      "captured_at": "2026-12-01T10:05:00Z",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+      "quality": "degraded"
+    }
+  ],
+  "missing": [
+    {
+      "title": "Lighthouse Doctrine (2024)",
+      "why": "the official site refuses automated connections"
+    }
+  ]
+}

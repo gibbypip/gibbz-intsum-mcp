@@ -25,11 +25,13 @@ def load(path):
 
 
 def build_api_dir():
-    """A folder laid out like /intsum: the fixture issues, judgments.json and an index.json."""
+    """A folder laid out like /intsum: the fixture issues, judgments.json, an index.json and the
+    country briefs (country/<slug>.json)."""
     d = tempfile.mkdtemp(prefix="intsum-mcp-")
     dates = sorted(f[:-5] for f in os.listdir(FIX) if len(f) == 15 and f.endswith(".json"))
     for f in [f"{x}.json" for x in dates] + ["judgments.json"]:
         shutil.copy(os.path.join(FIX, f), d)
+    shutil.copytree(os.path.join(FIX, "country"), os.path.join(d, "country"))
     idx = []
     for x in dates:
         doc = load(os.path.join(d, f"{x}.json"))
@@ -161,13 +163,52 @@ class Queries(unittest.TestCase):
             quiet = api.get_tracker(self.f, "syria")  # a tracked state with nothing published: a note, not NotFound
             self.assertEqual((quiet["items"], quiet["country"]), ([], "Syria"))
             self.assertIn("No items or judgments filed under Syria", quiet["note"])
-            self.assertNotIn("url", quiet)  # the site has no tracking page for it yet
-            self.assertIn("url", t)  # control: a state with items keeps its link
+            # Every tracked state has a page (its brief), so even a quiet one keeps its link and is
+            # pointed at the brief; the state with items gets no such note.
+            self.assertEqual(quiet["url"], "https://gib.bz/tracking/syria")
+            self.assertIn("country_brief", quiet["note"])
+            self.assertNotIn("note", t)
         finally:
             api.COUNTRIES.pop(slug, None)
             shutil.rmtree(d, ignore_errors=True)
         with self.assertRaises(ValueError):  # and once unregistered, the invented state is refused again
             api.search(self.f, word, country=slug)
+
+    def test_country_brief(self):
+        """country_brief returns the published baseline: page anchors made absolute, the organs
+        placeholder replaced, part narrowing it, and the state's items only on 'all'."""
+        brief = load(os.path.join(self.dir, "country", "fixtureland.json"))
+        api.COUNTRIES["fixtureland"] = "Fixtureland"
+        try:
+            r = api.country_brief(self.f, "fixtureland")
+            self.assertEqual((r["country"], r["updated"], r["url"]),
+                             ("Fixtureland", brief["updated"], "https://gib.bz/tracking/fixtureland"))
+            md = "\n".join(s["markdown"] for s in r["sections"])
+            self.assertIn("](https://gib.bz/tracking/fixtureland#doc-fx-nss-2025)", md)
+            self.assertNotIn("](#doc-", md)  # control: the source has relative anchors
+            self.assertIn("](#doc-", json.dumps(brief))
+            self.assertNotIn("{{organs}}", md)
+            self.assertEqual([o["organ"] for o in r["organs"]], [o["organ"] for o in brief["organs"]])
+            self.assertEqual([o["basis"] for o in r["organs"]], [1, 3])
+            self.assertEqual(r["documents"][0]["link"], "https://gib.bz/tracking/fixtureland#doc-fx-nss-2025")
+            self.assertEqual(r["documents"][1]["sha256"], brief["documents"][1]["sha256"])
+            self.assertEqual(r["not_archived"], brief["missing"])
+            self.assertTrue(r["items"] and all(i["country"] == "fixtureland" for i in r["items"]))
+            self.assertEqual((r["attribution"]["license"], r["attribution"]["tlp"]), ("CC BY 4.0", "TLP:CLEAR"))
+            # part narrows: organs only, no items scan
+            o = api.country_brief(self.f, "fixtureland", part="organs")
+            self.assertIn("organs", o)
+            self.assertFalse({"sections", "documents", "items"} & o.keys())
+            with self.assertRaises(ValueError):
+                api.country_brief(self.f, "fixtureland", part="everything")
+            # A tracked state with no brief file is NotFound naming the state; an unknown one is refused.
+            with self.assertRaises(api.NotFound) as cm:
+                api.country_brief(self.f, "syria")
+            self.assertIn("Syria", str(cm.exception))
+        finally:
+            api.COUNTRIES.pop("fixtureland", None)
+        with self.assertRaises(ValueError):
+            api.country_brief(self.f, "fixtureland")
 
     def test_scorecard(self):
         r = api.get_scorecard(self.f)
@@ -535,7 +576,7 @@ class EndToEnd(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
             shutil.rmtree(d, ignore_errors=True)
-        self.assertEqual(names, ["affected_by", "changes_since", "check_cve", "get_hunts", "get_issue",
+        self.assertEqual(names, ["affected_by", "changes_since", "check_cve", "country_brief", "get_hunts", "get_issue",
                                  "get_scorecard", "get_tracker", "latest", "list_judgments", "patch_queue",
                                  "search", "weekly_brief"])
         self.assertEqual(payload(one)["item"]["id"], f"{dates[-1].replace('-', '')}-01")
