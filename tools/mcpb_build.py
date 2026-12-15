@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the Claude Desktop extension (.mcpb) for gibbz-intsum-mcp.
 
-  mcpb_build.py [--version X.Y.Z] [--out DIR]
+  mcpb_build.py [--version X.Y.Z] [--out DIR] [--local]
 
 The extension uses the MCPB "uv" server type: it carries no Python code of its own beyond a
 three-line entry point, and the host installs gibbz-intsum-mcp==<version> from PyPI into its own
@@ -35,8 +35,10 @@ def package_version():
         return tomllib.load(f)["project"]["version"]
 
 
-def published_tools(version):
-    out = subprocess.run(["uv", "run", "--isolated", "--no-project", "--with", f"gibbz-intsum-mcp=={version}",
+def published_tools(version, local=False):
+    # local: ask the checked-out source instead of PyPI (CI on every push, before a version exists)
+    src = ["--with-editable", PKG] if local else ["--with", f"gibbz-intsum-mcp=={version}"]
+    out = subprocess.run(["uv", "run", "--isolated", "--no-project", *src,
                           "python", os.path.join(REPO, "tools", "mcpb_tools.py")],
                          check=True, capture_output=True, text=True, encoding="utf-8").stdout
     tools = json.loads(out.strip().splitlines()[-1])
@@ -83,9 +85,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", default=None)
     ap.add_argument("--out", default=os.path.join(PKG, "dist"))
+    ap.add_argument("--local", action="store_true",
+                    help="list tools from the checked-out source, not PyPI: proves the bundle builds and "
+                         "validates before a release (the pin in the bundle still names --version)")
     a = ap.parse_args()
     version = a.version or package_version()
-    tools = published_tools(version)
+    tools = published_tools(version, a.local)
     with tempfile.TemporaryDirectory(prefix="mcpb-") as tmp:
         stage = os.path.join(tmp, "gibbz-intsum")
         shutil.copytree(SRC, stage)

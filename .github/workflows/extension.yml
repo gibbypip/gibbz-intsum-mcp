@@ -1,0 +1,46 @@
+name: extension
+# Builds the Claude Desktop extension for a published version and attaches it to that tag's GitHub
+# release (creating the release if needed). Called by release.yml after PyPI publish; run it by hand
+# (Actions, extension, Run workflow) to rebuild one for an existing tag.
+on:
+  workflow_call:
+    inputs:
+      tag: {required: true, type: string}
+  workflow_dispatch:
+    inputs:
+      tag: {description: "existing tag, e.g. v0.6.0", required: true, type: string}
+permissions:
+  contents: write
+jobs:
+  mcpb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # The workflow's own ref (the tag when release.yml calls it, main when run by hand): the bundle
+      # is only the template plus a pin to the tag's version, so newer build tooling can build an
+      # older published version.
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v10.4.2  # no floating major tags after v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Build the .mcpb (it installs the version from PyPI, so retry while the index catches up)
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          for i in 1 2 3 4 5 6 7 8; do
+            uv run --no-project --python 3.13 python tools/mcpb_build.py --version "${TAG#v}" --out dist && exit 0
+            echo "not installable yet, retrying"; sleep 30; uv cache clean gibbz-intsum-mcp
+          done
+          exit 1
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.mcpb --clobber
+          else
+            gh release create "$TAG" dist/*.mcpb --verify-tag --title "$TAG" \
+              --notes "Claude Code: \`uvx gibbz-intsum-mcp\` (PyPI ${TAG#v}). Claude Desktop: download the .mcpb below, then Settings, Extensions, Advanced settings, Install Extension."
+          fi

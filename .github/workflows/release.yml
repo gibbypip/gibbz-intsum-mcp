@@ -36,30 +36,11 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
-  # The Claude Desktop extension installs the just-published version from PyPI, so it is built
-  # after publish (retrying while PyPI's index catches up) and attached to a release for the tag.
+  # Every release ships for Claude Code (PyPI, above) and Claude Desktop (the .mcpb, here).
   extension:
     needs: publish
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
     permissions:
       contents: write
-    steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v10.4.2  # no floating major tags after v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-      - name: Build the .mcpb
-        run: |
-          for i in 1 2 3 4 5 6 7 8; do
-            uv run --no-project --python 3.13 python tools/mcpb_build.py --out dist && exit 0
-            echo "not installable yet, retrying"; sleep 30; uv cache clean gibbz-intsum-mcp
-          done
-          exit 1
-      - name: Release with the extension attached
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.mcpb --title "$GITHUB_REF_NAME" \
-            --notes "On PyPI as gibbz-intsum-mcp ${GITHUB_REF_NAME#v}. For Claude Desktop, download the .mcpb below and open it."
+    uses: ./.github/workflows/extension.yml
+    with:
+      tag: ${{ github.ref_name }}
