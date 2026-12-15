@@ -98,9 +98,11 @@ def get_issue(date: str = "latest", include_hunts: bool = False, item: Optional[
 
 @tool("Search recent INTSUM issues for items and also-noted headlines containing every "
                       "word of the query (case-insensitive). Optional desk (e.g. exploitation, "
-                      "ransomware, actors) and since (YYYY-MM-DD). Returns item links and snippets.")
-def search(query: str, desk: Optional[str] = None, since: Optional[str] = None, limit: int = 20) -> dict:
-    return _call(api.search, query, desk, since, limit)
+                      "ransomware, actors, geopolitics), since (YYYY-MM-DD) and country (a tracked state's "
+                      "slug: " + ", ".join(api.COUNTRIES) + "; items only). Returns item links and snippets.")
+def search(query: str, desk: Optional[str] = None, since: Optional[str] = None, limit: int = 20,
+           country: Optional[str] = None) -> dict:
+    return _call(api.search, query, desk, since, limit, country)
 
 
 @tool("INTSUM judgments (forecasts and assessments) from the scorecard log. Filter by "
@@ -117,8 +119,11 @@ def get_scorecard() -> dict:
     return _call(api.get_scorecard)
 
 
-@tool("Everything INTSUM has published about one tracked topic or country file (slug, "
-                      "e.g. 'nemesiis'): its items across recent issues and its judgments.")
+@tool("Everything INTSUM has published about one tracked topic or country (slug, "
+                      "e.g. 'nemesiis'): its items across recent issues and its judgments. The geopolitics "
+                      "desk follows 14 states, each by its slug: " + ", ".join(api.COUNTRIES) + ". A state "
+                      "with nothing filed under it returns an empty list with a note, not an error; items on "
+                      "other desks can still mention it, so search too.")
 def get_tracker(slug: str) -> dict:
     return _call(api.get_tracker, slug)
 

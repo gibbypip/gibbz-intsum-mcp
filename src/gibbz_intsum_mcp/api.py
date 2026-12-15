@@ -28,6 +28,20 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 # Keys inside a block that hold machine content (rules, queries), not prose to search.
 SKIP_KEYS = {"sigma", "queries", "rule_digest", "type", "id"}
+# The states the geopolitics desk keeps country files for. A geopolitics item carries one of
+# these as `country`. The site repo's tools/validate.py fails if this drifts from its config.
+COUNTRIES = {
+    "russia": "Russia", "china": "China", "iran": "Iran", "north-korea": "North Korea", "israel": "Israel",
+    "india": "India", "belarus": "Belarus", "turkey": "Turkey", "saudi-arabia": "Saudi Arabia",
+    "uae": "United Arab Emirates", "qatar": "Qatar", "egypt": "Egypt", "iraq": "Iraq", "syria": "Syria",
+}
+
+
+def check_country(country: str) -> str:
+    # An unknown country would silently match nothing, which reads as "nothing happened there".
+    if country not in COUNTRIES:
+        raise ValueError(f"country must be one of {', '.join(COUNTRIES)}")
+    return country
 
 Fetch = Callable[[str], dict]
 
@@ -190,7 +204,8 @@ def first_action(it: dict) -> str | None:
 
 def item_summary(doc: dict, it: dict) -> dict:
     return {"id": it.get("id"), "title": it.get("title"), "severity": it.get("severity"),
-            "desk": it.get("desk"), "tracker": it.get("tracker"), "audiences": it.get("audiences"),
+            "desk": it.get("desk"), "tracker": it.get("tracker"), "country": it.get("country"),
+            "audiences": it.get("audiences"),
             "first_action": first_action(it), "url": item_url(doc, it.get("id", ""))}
 
 
@@ -241,10 +256,14 @@ def get_issue(fetch: Fetch, date: str, include_hunts: bool = False) -> dict:
 
 
 def search(fetch: Fetch, query: str, desk: str | None = None, since: str | None = None,
-           limit: int = 20) -> dict:
+           limit: int = 20, country: str | None = None) -> dict:
+    """country keeps items filed under that state. Also-noted rows carry no country, so a
+    country search returns items only."""
     terms = [t for t in query.lower().split() if t]
     if not terms:
         raise ValueError("query is empty")
+    if country:
+        check_country(country)
     limit = max(1, min(int(limit), 100))
     scanned, hits, lic = 0, [], None
     for doc in scan(fetch, since):
@@ -253,6 +272,8 @@ def search(fetch: Fetch, query: str, desk: str | None = None, since: str | None 
         for it in doc.get("items", []):
             if desk and it.get("desk") != desk:
                 continue
+            if country and it.get("country") != country:
+                continue
             fields = [it.get("title", "")] + text_of(it.get("blocks", [])) + [it.get("analyst_note") or ""]
             joined = " ".join(fields).lower()
             if all(t in joined for t in terms):
@@ -260,7 +281,7 @@ def search(fetch: Fetch, query: str, desk: str | None = None, since: str | None 
                 best = max(fields, key=lambda s: sum(t in s.lower() for t in terms))
                 hits.append({"kind": "item", "date": doc.get("date"), **item_summary(doc, it),
                              "snippet": snippet(best, terms)})
-        for n in doc.get("noted", []):
+        for n in doc.get("noted", []) if not country else []:
             if desk and n.get("desk") != desk:
                 continue
             text = f"{n.get('title', '')} {n.get('title_en') or ''} {n.get('publisher', '')}"
@@ -652,10 +673,24 @@ def get_tracker(fetch: Fetch, slug: str) -> dict:
     for doc in scan(fetch, None):
         lic = lic or doc
         scanned += 1
+        # A country slug also matches items filed under that state on any tracker.
         items += [{"date": doc.get("date"), **item_summary(doc, it)}
-                  for it in doc.get("items", []) if it.get("tracker") == slug]
+                  for it in doc.get("items", []) if slug in (it.get("tracker"), it.get("country"))]
     js = list_judgments(fetch, tracker=slug)["judgments"]
+    out = {"slug": slug, "url": f"https://gib.bz/tracking/{slug}", "items": items, "judgments": js,
+           "issues_scanned": scanned, "attribution": attribution(lic or {})}
+    if slug in COUNTRIES:
+        # A tracked state with nothing published is an answer (quiet), not an unknown slug.
+        out["country"] = COUNTRIES[slug]
+        if not items and not js:
+            # Only items filed under the state carry its country; others (an actors item on one of
+            # its services, say) can still mention it, so point at search instead of saying "nothing".
+            # The site has no tracking page for a state with nothing filed, so give no link.
+            del out["url"]
+            out["note"] = (f"No items or judgments filed under {COUNTRIES[slug]} in the last {scanned} issue(s). "
+                           f"Items on other desks may still mention it: search for \"{COUNTRIES[slug]}\" "
+                           f"or its agencies.")
+        return out
     if not items and not js:
         raise NotFound(f"no items or judgments tracked as {slug!r} in the last {scanned} issue(s)")
-    return {"slug": slug, "url": f"https://gib.bz/tracking/{slug}", "items": items, "judgments": js,
-            "issues_scanned": scanned, "attribution": attribution(lic or {})}
+    return out

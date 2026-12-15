@@ -120,6 +120,55 @@ class Queries(unittest.TestCase):
         with self.assertRaises(ValueError):
             api.get_tracker(self.f, "../etc")
 
+    def test_country(self):
+        """Geopolitics items carry `country`; search filters on it and get_tracker matches it even
+        when the item's tracker is something else. The fixture's invented state is registered for
+        the test only."""
+        geo = [(x, it) for x in self.dates for it in load(os.path.join(self.dir, f"{x}.json"))["items"]
+               if it.get("country")]
+        self.assertTrue(geo, "fixtures need a geopolitics item with a country")
+        slug = geo[0][1]["country"]
+        word = max(geo[0][1]["title"].split(), key=len).lower().strip(".,:;'\"")
+        api.COUNTRIES[slug] = slug.title()
+        d = tempfile.mkdtemp(prefix="intsum-mcp-country-")
+        try:
+            r = api.search(self.f, word, country=slug)
+            self.assertTrue(r["results"] and all(h["kind"] == "item" and h["country"] == slug for h in r["results"]))
+            other = [h for h in api.search(self.f, "contoso")["results"] if h.get("country") != slug]
+            self.assertTrue(other)  # control: without the filter, other items come back
+            self.assertFalse(api.search(self.f, "contoso", country=slug)["results"] and
+                             any(h.get("country") != slug for h in api.search(self.f, "contoso", country=slug)["results"]))
+            with self.assertRaises(ValueError):  # an unknown state is refused, not an empty list
+                api.search(self.f, word, country="atlantis")
+            # A copy where the item's tracker differs from its country: get_tracker still finds it.
+            for x in self.dates:
+                shutil.copy(os.path.join(self.dir, f"{x}.json"), d)
+            shutil.copy(os.path.join(self.dir, "judgments.json"), d)
+            shutil.copy(os.path.join(self.dir, "index.json"), d)
+            for x in self.dates:
+                p = os.path.join(d, f"{x}.json")
+                doc = load(p)
+                for it in doc["items"]:
+                    if it.get("country") == slug:
+                        it["tracker"] = "some-other-topic"
+                with open(p, "w", encoding="utf-8") as f:
+                    json.dump(doc, f)
+            f2 = api.file_fetch(d)
+            t = api.get_tracker(f2, slug)
+            self.assertEqual(t["country"], slug.title())
+            self.assertEqual(len(t["items"]), len(geo))
+            self.assertTrue(all(i["country"] == slug and i["tracker"] == "some-other-topic" for i in t["items"]))
+            quiet = api.get_tracker(self.f, "syria")  # a tracked state with nothing published: a note, not NotFound
+            self.assertEqual((quiet["items"], quiet["country"]), ([], "Syria"))
+            self.assertIn("No items or judgments filed under Syria", quiet["note"])
+            self.assertNotIn("url", quiet)  # the site has no tracking page for it yet
+            self.assertIn("url", t)  # control: a state with items keeps its link
+        finally:
+            api.COUNTRIES.pop(slug, None)
+            shutil.rmtree(d, ignore_errors=True)
+        with self.assertRaises(ValueError):  # and once unregistered, the invented state is refused again
+            api.search(self.f, word, country=slug)
+
     def test_scorecard(self):
         r = api.get_scorecard(self.f)
         log = load(os.path.join(self.dir, "judgments.json"))

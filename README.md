@@ -11,10 +11,10 @@ An MCP server for [gib.bz INTSUM](https://gib.bz/intsum), a daily open-source cy
 | `get_hunts(date?, item?, format?)` | Detection content: each hunt's hypothesis, what to look for, data sources and ATT&CK techniques, with its Sigma rule, Splunk SPL and Microsoft KQL, plus the indicator tables. `format` is `all`, `sigma`, `splunk` or `kql`. |
 | `changes_since(since)` | What's new after the date you last read: issues, corrections to earlier issues, and judgments issued, resolved or revisited. |
 | `weekly_brief(week?)` | One week, Monday to Sunday: each issue's bottom line with the executive lede and actions, the high and critical items, counts by severity, and judgments. `week` is `latest`, `2026-W50` or any date in the week. |
-| `search(query, desk?, since?, limit?)` | Items and noted headlines in recent issues that contain every word of the query. |
+| `search(query, desk?, since?, limit?, country?)` | Items and noted headlines in recent issues that contain every word of the query. `country` keeps items filed under one state (items only). |
 | `list_judgments(status?, tracker?, kind?)` | Forecasts and assessments from the scorecard log, with their current status. |
 | `get_scorecard()` | Resolution counts, calibration bands and Brier score. |
-| `get_tracker(slug)` | Every item and judgment about one tracked topic, such as `nemesiis`. |
+| `get_tracker(slug)` | Every item and judgment about one tracked topic, such as `nemesiis`, or one of the 14 states the geopolitics desk follows (`russia`, `china`, `iran`, `north-korea`, `israel`, `india`, `belarus`, `turkey`, `saudi-arabia`, `uae`, `qatar`, `egypt`, `iraq`, `syria`). |
 | `affected_by(products, since?)` | Which recent items affect the vendors and products you run, with affected and fixed versions, CVEs, exploitation and the CISA KEV due date. |
 | `patch_queue(since?, products?, limit?)` | One row per affected product and CVE set: reported exploited first, then earliest KEV due date, then severity. |
 | `check_cve(cve)` | Every recent item and noted headline that names one CVE, with its first action. |
