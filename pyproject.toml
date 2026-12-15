@@ -17,7 +17,9 @@ classifiers = [
   "Topic :: Security",
   "Operating System :: OS Independent",
 ]
-dependencies = ["mcp>=1.10,<3"]
+# 1.21.1 is the oldest mcp that imports under current pydantic (older 1.x releases don't cap it).
+# CI tests that exact pin, so a future pydantic break shows up there first.
+dependencies = ["mcp>=1.21.1,<3"]
 
 [project.urls]
 Homepage = "https://gib.bz/intsum"
