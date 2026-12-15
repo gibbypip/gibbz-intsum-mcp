@@ -48,7 +48,7 @@ Responses are cached for five minutes and downloaded compressed. After that the 
 
 ## Security
 
-How to report a problem, and what the server can and can't reach: [SECURITY.md](https://github.com/gibbypip/gibbz-intsum-mcp/blob/main/SECURITY.md).
+Report vulnerabilities privately through GitHub's "Report a vulnerability" on the Security tab. What the server can and can't reach is in [SECURITY.md](https://github.com/gibbypip/gibbz-intsum-mcp/blob/main/SECURITY.md).
 
 ## License
 

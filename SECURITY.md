@@ -2,11 +2,11 @@
 
 ## Reporting a problem
 
-Email gibby at gib dot bz. Encrypted is preferred, the key is at https://gib.bz/about/contact and the fingerprint is `9BC1 A08E 333A 0E33 DF04 8C13 A894 545D 2B8B 1870`. Please don't open a public issue for something that could hurt people running the server before there's a fix.
+Use GitHub's private reporting: the Security tab, then "Report a vulnerability", or go straight to https://github.com/gibbypip/gibbz-intsum-mcp/security/advisories/new. Only you and the maintainer see the report, and the fix gets worked out in the same private advisory. Please don't open a public issue for something that could hurt people running the server before there's a fix.
 
 Say which version you're on (`pip show gibbz-intsum-mcp`), which mcp SDK version and which client, and what happened. A way to reproduce it is worth more than a severity score.
 
-Fixes go out as a new release and the release notes credit you, unless you'd rather they didn't.
+Fixes go out as a new release with a published advisory that credits you, unless you'd rather it didn't.
 
 ## Supported versions
 
@@ -28,6 +28,6 @@ The hunts come with Sigma rules and Splunk and KQL queries. Read them before you
 
 ## Not this package
 
-Problems with gib.bz itself go to the same address, see https://gib.bz/.well-known/security.txt.
+Problems with gib.bz itself don't go here, see https://gib.bz/.well-known/security.txt.
 
-Content you think is wrong, like a bad attribution or the wrong fixed version, isn't a security bug, but email it anyway. Corrections are made on the issue and show up in `changes_since`.
+Content you think is wrong, like a bad attribution or the wrong fixed version, isn't a security bug, but send it anyway, to the address on https://gib.bz/about/contact. Corrections are made on the issue and show up in `changes_since`.
